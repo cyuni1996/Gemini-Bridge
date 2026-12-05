@@ -224,7 +224,7 @@ def sanitize_desktop_prefs(raw: dict | None) -> dict:
     """校验并规范化桌面伴侣服务启动配置。"""
     src = raw if isinstance(raw, dict) else {}
     mode = src.get("mode") if src.get("mode") in ("tunnel", "serve") else "tunnel"
-    auth_mode = src.get("authMode") if src.get("authMode") in ("oauth", "secret-url") else "oauth"
+    auth_mode = src.get("authMode") if src.get("authMode") in ("oauth", "secret-url", "none") else "oauth"
     origin = str(src.get("origin") or "").strip()
     tunnel_token = str(src.get("tunnelToken") or "").strip()
     port_raw = src.get("port")

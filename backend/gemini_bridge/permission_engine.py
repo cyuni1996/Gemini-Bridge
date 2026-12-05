@@ -23,6 +23,28 @@ executing_job = contextvars.ContextVar("bridge_executing_job", default=None)
 secret_url_subject = contextvars.ContextVar("bridge_secret_url_subject", default=None)
 
 
+def _inline_schema_refs(schema: dict) -> dict:
+    """Resolve local #/$defs references inline so MCP clients that strip $defs still see item schemas."""
+    defs = schema.get("$defs")
+    if not isinstance(defs, dict):
+        return schema
+
+    def resolve(node, seen=()):
+        if isinstance(node, list):
+            return [resolve(item, seen) for item in node]
+        if not isinstance(node, dict):
+            return node
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/$defs/"):
+            name = ref[len("#/$defs/"):]
+            if name in defs and name not in seen:
+                merged = {**defs[name], **{k: v for k, v in node.items() if k != "$ref"}}
+                return resolve(merged, (*seen, name))
+        return {k: resolve(v, seen) for k, v in node.items() if k != "$defs"}
+
+    return resolve(schema)
+
+
 class ProtectedMCP(FastMCP):
     async def list_tools(self):
         tools = await super().list_tools()
@@ -43,8 +65,9 @@ class ProtectedMCP(FastMCP):
             "properties": {"interrupted_by_owner": {"const": True}, "_owner_messages": messages},
         }
         for tool in tools:
-            tool.inputSchema = {**tool.inputSchema, "properties": {
-                **tool.inputSchema.get("properties", {}),
+            inlined = _inline_schema_refs(tool.inputSchema)
+            tool.inputSchema = {**inlined, "properties": {
+                **inlined.get("properties", {}),
                 "session_token": {"type": "string", "description": "本聊天的 Gemini Bridge 会话凭证（启用会话凭证后必填）。"},
             }}
             if tool.outputSchema:

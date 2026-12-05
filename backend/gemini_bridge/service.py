@@ -59,6 +59,27 @@ SERVER_INSTRUCTIONS = (
 )
 
 
+OPEN_CONNECTION_ID = "link-local-open"
+
+
+class _OpenAuthMiddleware(BaseHTTPMiddleware):
+    """在 none 无密钥模式下直接为 /mcp 请求绑定固定本地连接上下文。"""
+
+    def __init__(self, app, *, connection_id: str):
+        super().__init__(app)
+        self._connection_id = connection_id
+
+    async def dispatch(self, request, call_next):
+        path = request.url.path
+        if path == "/mcp" or path == "/mcp/" or path.startswith("/mcp/"):
+            ctx_token = secret_url_subject.set(self._connection_id)
+            try:
+                return await call_next(request)
+            finally:
+                secret_url_subject.reset(ctx_token)
+        return await call_next(request)
+
+
 class _SecretUrlAuthMiddleware(BaseHTTPMiddleware):
     """在 secret-url 模式下以常量时间校验路径中的 256 位密钥并绑定连接上下文。"""
 
@@ -87,13 +108,30 @@ class _SecretUrlAuthMiddleware(BaseHTTPMiddleware):
 
 
 def build_app(state, port, origin, *, power=False, plugins=None, nonce, auth_mode="oauth", secret_token=None):
-    if auth_mode not in ("oauth", "secret-url"):
+    if auth_mode not in ("oauth", "secret-url", "none"):
         raise ValueError(f"Unsupported auth_mode: {auth_mode!r}")
     root = None if sys.platform == "win32" else Path("/")
     projects = Projects(state / "projects.json", root, state)
     secret_cid = None
     active_secret = None
-    if auth_mode == "secret-url":
+    if auth_mode == "none":
+        auth = OwnerAuth(
+            state / "owner.sqlite3",
+            origin,
+            "registered project permissions",
+            extra_connections={OPEN_CONNECTION_ID: "本地直连 · 无密钥"},
+        )
+        mcp = ProtectedMCP(
+            "Gemini Bridge",
+            instructions=SERVER_INSTRUCTIONS,
+            stateless_http=True,
+            json_response=True,
+            streamable_http_path="/mcp",
+            transport_security=TransportSecuritySettings(
+                enable_dns_rebinding_protection=False,
+            ),
+        )
+    elif auth_mode == "secret-url":
         active_secret = secret_token or ensure_secret_url_token(state)
         secret_cid = secret_connection_id(active_secret)
         auth = OwnerAuth(
@@ -174,7 +212,9 @@ def build_app(state, port, origin, *, power=False, plugins=None, nonce, auth_mod
         })
 
     app = mcp.streamable_http_app()
-    if auth_mode == "secret-url" and active_secret and secret_cid:
+    if auth_mode == "none":
+        app.add_middleware(_OpenAuthMiddleware, connection_id=OPEN_CONNECTION_ID)
+    elif auth_mode == "secret-url" and active_secret and secret_cid:
         app.add_middleware(_SecretUrlAuthMiddleware, secret=active_secret, connection_id=secret_cid)
     permissions.attach(app)
     original_lifespan = app.router.lifespan_context
@@ -211,13 +251,13 @@ def build_app(state, port, origin, *, power=False, plugins=None, nonce, auth_mod
     return app
 
 
-def server(state, port, origin, *, power=False, plugins=None, nonce, auth_mode="oauth", secret_token=None):
+def server(state, port, origin, *, host="127.0.0.1", power=False, plugins=None, nonce, auth_mode="oauth", secret_token=None):
     reap_dead_dirs(state / ".runs")
     app = build_app(
         state, port, origin, power=power, plugins=plugins, nonce=nonce,
         auth_mode=auth_mode, secret_token=secret_token,
     )
     return uvicorn.Server(uvicorn.Config(
-        app, host="127.0.0.1", port=port, access_log=False,
+        app, host=host, port=port, access_log=False,
         proxy_headers=False, timeout_graceful_shutdown=3,
     ))

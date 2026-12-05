@@ -84,8 +84,25 @@ def commit_temp_file(temp_path: str, target: Path, exists: bool, overwrite: bool
         rename_without_overwriting(temp_path, target)
 
 
-def write_bytes_atomic(target: Path, data: bytes, overwrite: bool = False) -> int:
+def _ensure_parents(target: Path) -> None:
+    """Safely create missing parent directories for target without following symlinks."""
+    missing = []
+    cur = target.parent
+    while not cur.exists():
+        missing.append(cur)
+        parent = cur.parent
+        if parent == cur:
+            break
+        cur = parent
+    for folder in reversed(missing):
+        with pin_parents(folder):
+            folder.mkdir(mode=0o700, exist_ok=True)
+
+
+def write_bytes_atomic(target: Path, data: bytes, overwrite: bool = False, *, create_parents: bool = False) -> int:
     """Atomically write bytes to target using prepare_write_target and commit_temp_file."""
+    if create_parents:
+        _ensure_parents(target)
     with pin_parents(target):
         return _write_bytes(target, data, overwrite)
 
@@ -202,8 +219,12 @@ def add_file_tools(
 ):
     home = Path.home()
     get_path, blocked = build_path_guard(root, bridge_dir)
-    if projects is not None:
-        get_path = projects.file_path
+    def resolve_path(value: str, project: str | None = None, worktree: str | None = None) -> Path:
+        if projects is not None:
+            return projects.file_path(value, project=project, worktree=worktree)
+        if project is not None or worktree is not None:
+            raise ValueError("Project selection requires a project registry.")
+        return get_path(value)
     read_only = ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False)
     mutating = ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False)
 
@@ -234,9 +255,11 @@ def add_file_tools(
         path: str = ".",
         offset: Annotated[int, Field(ge=0)] = 0,
         limit: Annotated[int, Field(ge=1, le=200)] = 100,
+        project: str | None = None,
+        worktree: str | None = None,
     ) -> dict:
         """List files and folders in a local directory on the user's machine (列出本机目录与本地项目文件，含隐藏文件；优先于云端工作区). Use next_offset to page."""
-        folder = get_path(path)
+        folder = resolve_path(path, project, worktree)
         with pin_parents(folder, include_leaf=True), os.scandir(folder) as entries:
             page = sorted(entries, key=lambda entry: entry.name)[offset:offset + limit + 1]
         listing = []
@@ -255,9 +278,11 @@ def add_file_tools(
         offset: Annotated[int, Field(ge=0)] = 0,
         max_bytes: Annotated[int, Field(ge=1, le=MAX_READ_BYTES)] = READ_SIZE,
         encoding: Literal["utf8", "base64"] = "utf8",
+        project: str | None = None,
+        worktree: str | None = None,
     ) -> dict:
         """Read a local file on the user's machine by byte range (读取本机文件/本地代码，默认 64 KiB，最高 1 MiB；优先于云端沙箱). Continue at next_offset. For whole files in a sandbox, use create_download_url or create_download_urls."""
-        p = get_path(path)
+        p = resolve_path(path, project, worktree)
         if not stat.S_ISREG(p.stat().st_mode):
             raise ValueError("Only regular files may be read.")
         fd = open_read(p)
@@ -283,10 +308,12 @@ def add_file_tools(
     async def read_image(
         path: str,
         max_bytes: Annotated[int, Field(ge=1, le=MAX_IMAGE_BYTES)] = MAX_IMAGE_BYTES,
+        project: str | None = None,
+        worktree: str | None = None,
     ) -> list:
         """View a local project PNG, JPEG, WebP or GIF directly as an image (查看本机项目中的图片文件). Limits each call to 5 MiB."""
         return await asyncio.to_thread(
-            image_result, get_path(path), max_bytes,
+            image_result, resolve_path(path, project, worktree), max_bytes,
             upload_issuer=upload_issuer, create_download_ticket=create_download_ticket,
         )
 
@@ -296,11 +323,14 @@ def add_file_tools(
         content: str,
         encoding: Literal["utf8", "base64"] = "utf8",
         overwrite: bool = False,
+        create_parents: bool = False,
+        project: str | None = None,
+        worktree: str | None = None,
     ) -> str:
-        """Create or replace a local file in the user's project directory (在用户本机创建或覆写本地文件，需本机审批；设 overwrite=true 才覆盖). Parents must exist."""
-        p = get_path(path)
+        """Create or replace a local file in the user's project directory (在用户本机创建或覆写本地文件，需本机审批；设 overwrite=true 才覆盖). Set create_parents=true to create missing parent directories."""
+        p = resolve_path(path, project, worktree)
         data = content.encode("utf-8") if encoding == "utf8" else base64.b64decode(content, validate=True)
-        written = write_bytes_atomic(p, data, overwrite=overwrite)
+        written = write_bytes_atomic(p, data, overwrite=overwrite, create_parents=create_parents)
         return f"Wrote {written} bytes to {p}"
 
     if upload_issuer and create_upload_ticket:
@@ -309,9 +339,11 @@ def add_file_tools(
             path: str,
             overwrite: bool = False,
             ttl_seconds: Annotated[int, Field(ge=30, le=3600)] = 600,
+            project: str | None = None,
+            worktree: str | None = None,
         ) -> dict:
             """Create a one-time HTTPS upload URL so a remote sandbox/script can stream a binary or large file directly to a local path without base64-encoding it into tool arguments. Parents must exist."""
-            p = get_path(path)
+            p = resolve_path(path, project, worktree)
             prepare_write_target(p, overwrite)
             ticket = create_upload_ticket(str(p), overwrite, ttl_seconds)
             url = f"{upload_issuer}/upload/{ticket}"
@@ -326,8 +358,8 @@ def add_file_tools(
             }
 
     if upload_issuer and create_download_ticket:
-        def download_link(path: str, ttl_seconds: int) -> dict:
-            p = get_path(path)
+        def download_link(path: str, ttl_seconds: int, project: str | None = None, worktree: str | None = None) -> dict:
+            p = resolve_path(path, project, worktree)
             info = p.stat()
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError("Only regular files may be downloaded.")
@@ -348,9 +380,11 @@ def add_file_tools(
         def create_download_url(
             path: str,
             ttl_seconds: Annotated[int, Field(ge=30, le=3600)] = 600,
+            project: str | None = None,
+            worktree: str | None = None,
         ) -> dict:
             """Create a one-time HTTPS download URL for a remote sandbox to fetch one local file."""
-            link = download_link(path, ttl_seconds)
+            link = download_link(path, ttl_seconds, project, worktree)
             link["example_curl"] = f"curl -fsSL -o {shlex.quote(link['filename'])} {shlex.quote(link['download_url'])}"
             return link
 
@@ -358,12 +392,14 @@ def add_file_tools(
         async def create_download_urls(
             paths: Annotated[list[str], Field(min_length=1, max_length=12)],
             ttl_seconds: Annotated[int, Field(ge=30, le=3600)] = 600,
+            project: str | None = None,
+            worktree: str | None = None,
         ) -> dict:
             """Get one-time HTTPS download links for 1–12 local files in one call. Results follow input order with a link or an error for each path."""
             results = []
             for path in paths:
                 try:
-                    link = await asyncio.to_thread(download_link, path, ttl_seconds)
+                    link = await asyncio.to_thread(download_link, path, ttl_seconds, project, worktree)
                 except (OSError, ValueError, RuntimeError, sqlite3.OperationalError) as exc:
                     results.append({"requested_path": path, "ok": False, "error": str(exc)})
                 else:
@@ -371,17 +407,32 @@ def add_file_tools(
             return {"results": results}
 
     @mcp.tool(annotations=mutating)
-    def create_directory(path: str) -> str:
-        """Create a single local directory; its parent must already exist."""
-        folder = get_path(path)
-        with pin_parents(folder):
-            folder.mkdir(mode=0o700)
+    def create_directory(
+        path: str,
+        create_parents: bool = False,
+        project: str | None = None,
+        worktree: str | None = None,
+    ) -> str:
+        """Create a local directory. Set create_parents=true to recursively create missing parent directories."""
+        folder = resolve_path(path, project, worktree)
+        if create_parents:
+            _ensure_parents(folder)
+            with pin_parents(folder):
+                folder.mkdir(mode=0o700, exist_ok=True)
+        else:
+            with pin_parents(folder):
+                folder.mkdir(mode=0o700)
         return str(folder)
 
     @mcp.tool(annotations=mutating)
-    def move_file(source: str, destination: str) -> str:
+    def move_file(
+        source: str,
+        destination: str,
+        project: str | None = None,
+        worktree: str | None = None,
+    ) -> str:
         """Move or rename a local file or directory on the same filesystem, without overwriting."""
-        src, dst = get_path(source), get_path(destination)
+        src, dst = resolve_path(source, project, worktree), resolve_path(destination, project, worktree)
         if src == root or any(x.is_relative_to(src) for x in blocked):
             raise PermissionError("Cannot move the root or an ancestor of protected bridge files.")
         if not (src.is_file() or src.is_dir()):

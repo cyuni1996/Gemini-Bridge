@@ -128,12 +128,19 @@ def files_under(projects, checkout, folder, ignored=False):
     yield from filesystem_files(projects, checkout, folder, ignored)
 
 
-def search(projects, project, worktree, mode, query, under, glob, case_sensitive, include_ignored, offset, limit):
+def search(projects, project, worktree, mode, query, under, glob, case_sensitive, include_ignored, offset, limit, regex=False):
     _, _, checkout = projects.select(project, worktree)
     folder = checked_path(projects, checkout, under)
     needle = query if case_sensitive else query.casefold()
     filt = glob if case_sensitive else glob.casefold()
-    pattern = re.compile(re.escape(query), 0 if case_sensitive else re.IGNORECASE)
+    flags = 0 if case_sensitive else re.IGNORECASE
+    if mode == "text" and regex:
+        try:
+            pattern = re.compile(query, flags)
+        except re.error as exc:
+            raise ValueError(f"Invalid regular expression: {exc}") from exc
+    else:
+        pattern = re.compile(re.escape(query), flags)
     skipped = 0
     def hits():
         nonlocal skipped
@@ -186,7 +193,8 @@ def add_search(mcp, projects):
     async def search_files(query: Annotated[str, Field(min_length=1, max_length=512)],
                            mode: Literal["name","text"]="name", under: str=".", glob: str="*",
                            case_sensitive: bool=False, include_ignored: bool=False,
+                           regex: bool=False,
                            offset: Annotated[int, Field(ge=0)]=0, limit: Annotated[int, Field(ge=1,le=120)]=40,
                            project: str | None=None, worktree: str | None=None) -> dict:
-        """Search files or code text in a local project checkout including untracked files (在本机项目/本地代码里按文件名或关键词搜索，优先于云端工作区). Name mode matches substring or glob (including binary art/music names); text mode finds literal UTF-8 lines up to 4 MiB/file. Filter by under/glob. Without Git or outside a repository, walks the project using local .gitignore rules. Set include_ignored=true to also scan ignored outputs. Never follows symlinks."""
-        return await asyncio.to_thread(search, projects,project,worktree,mode,query,under,glob,case_sensitive,include_ignored,offset,limit)
+        """Search files or code text in a local project checkout including untracked files (在本机项目/本地代码里按文件名或关键词搜索，优先于云端工作区). Name mode matches substring or glob (including binary art/music names); text mode finds literal UTF-8 lines (or regular expressions when regex=true) up to 4 MiB/file. Filter by under/glob. Without Git or outside a repository, walks the project using local .gitignore rules. Set include_ignored=true to also scan ignored outputs. Never follows symlinks."""
+        return await asyncio.to_thread(search, projects,project,worktree,mode,query,under,glob,case_sensitive,include_ignored,offset,limit,regex)

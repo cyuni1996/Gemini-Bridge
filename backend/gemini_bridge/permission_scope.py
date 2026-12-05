@@ -277,7 +277,15 @@ class Resolver:
                 if action == "create_download_urls"
                 else ([a["source"], a["destination"]] if action == "move_file" else [a["path"]])
             )
-            paths = [self.projects.file_path(v) for v in values]
+            if a.get("project") is not None or a.get("worktree") is not None:
+                if a.get("project") and a["project"] not in self.projects.config["projects"]:
+                    raise PermissionError("Unknown or unavailable project.")
+                project, _, checkout = self.projects.select(
+                    a.get("project"), a.get("worktree"), checkouts=checkouts
+                )
+                paths = [self.projects.path(checkout, v) for v in values]
+            else:
+                paths = [self.projects.file_path(v) for v in values]
             rights = ("write", "delete") if action == "move_file" else (FILES[action],)
             detail = {
                 "create_upload_url": f"签发一次上传链接；允许覆盖={a.get('overwrite', False)}，内容由上传方提供。",

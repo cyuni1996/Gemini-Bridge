@@ -272,15 +272,16 @@ def run(directory, args, *, mode=None, on_ready=None, stop_event=None, external_
 
     run_mode = mode or args.command
     auth_mode = getattr(args, "auth", None) or "oauth"
-    if auth_mode not in ("oauth", "secret-url"):
+    if auth_mode not in ("oauth", "secret-url", "none"):
         raise ValueError(f"Unsupported auth mode: {auth_mode!r}")
+    host = (getattr(args, "host", None) or "127.0.0.1").strip()
     port = port_number(args.port)
     with state_lock(directory), socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
         if not (directory / "projects.json").exists():
             init(directory)
         option = socket.SO_EXCLUSIVEADDRUSE if os.name == "nt" else socket.SO_REUSEADDR
         listener.setsockopt(socket.SOL_SOCKET, option, 1)
-        listener.bind(("127.0.0.1", port))
+        listener.bind((host, port))
         listener.listen(128)
         tunnel = (
             contextlib.nullcontext(external_tunnel)
@@ -292,7 +293,7 @@ def run(directory, args, *, mode=None, on_ready=None, stop_event=None, external_
             secret_token = ensure_secret_url_token(directory) if auth_mode == "secret-url" else None
             mcp_path = f"/mcp/{secret_token}" if secret_token else "/mcp"
             service = server(
-                directory, port, origin, power=args.enable_power,
+                directory, port, origin, host=host, power=args.enable_power,
                 plugins=[] if args.no_plugins else args.plugin, nonce=nonce,
                 auth_mode=auth_mode, secret_token=secret_token,
             )
@@ -316,6 +317,8 @@ def run(directory, args, *, mode=None, on_ready=None, stop_event=None, external_
 
                 threading.Thread(target=watch_stop, daemon=True).start()
             try:
+                if host != "127.0.0.1":
+                    print(f"Listening on: http://{host}:{port}{mcp_path}", flush=True)
                 print(f"MCP endpoint: {origin}{mcp_path}", flush=True)
                 service.run(sockets=[listener])
             finally:
@@ -405,6 +408,7 @@ def main(argv=None):
             "app": "Start MCP service, HTTPS tunnel, and standalone desktop companion together",
         }[name]
         serve = commands.add_parser(name, help=help_text)
+        serve.add_argument("--host", default="127.0.0.1", help="Bind address for local HTTP server (default: 127.0.0.1; use 0.0.0.0 for LAN/port-forwarding)")
         serve.add_argument("--port", type=int)
         selected = serve.add_mutually_exclusive_group()
         selected.add_argument("--no-plugins", action="store_true")
@@ -413,9 +417,9 @@ def main(argv=None):
         serve.add_argument("--origin", help="Public HTTPS origin for reverse proxy or Cloudflare Named Tunnel")
         serve.add_argument(
             "--auth",
-            choices=("oauth", "secret-url"),
+            choices=("oauth", "secret-url", "none"),
             default=None if name == "app" else "oauth",
-            help="Authentication mode: standard OAuth 2.1 or 256-bit secret-url for direct desktop client linking",
+            help="Authentication mode: standard OAuth 2.1, 256-bit secret-url, or none (no auth on /mcp for custom port-forwarding/reverse-proxy)",
         )
         if name in ("tunnel", "app"):
             serve.add_argument("--tunnel-token", help="Cloudflare Named Tunnel token for a fixed HTTPS domain")

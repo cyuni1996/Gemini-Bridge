@@ -103,7 +103,10 @@ class Projects:
             raise FileNotFoundError(f"Checkout is not available: {target}")
         return name, spec, target
 
-    def file_path(self, value):
+    def file_path(self, value, project=None, worktree=None):
+        if project is not None or worktree is not None:
+            _, _, checkout = self.select(project, worktree)
+            return self.path(checkout, value)
         path = Path(value).expanduser()
         if not path.is_absolute():
             _, _, checkout = self.select()
@@ -133,10 +136,10 @@ class Projects:
             head, branch, changes, trees = None, None, [], {}
         return {"project": name, "registered_projects": list(self.config["projects"]),
                 "checkout": str(path), "default_checkout": spec["root"], "branch": branch, "head": head,
-                "changes": changes[:80], "change_count": len(changes),
+                "changes": changes[:40], "change_count": len(changes), "changes_truncated": len(changes) > 40,
                 "worktrees": [{"path": str(p), "branch": b} for p, b in list(trees.items())[:64]],
                 "worktree_count": len(trees),
                 "instructions": [str(self.path(path, p)) for p in spec["instructions"]],
                 "tasks": {k: {"timeout_seconds": v["timeout"]} for k, v in spec["tasks"].items()},
-                "path_rule": "read_lines/apply_patch use this checkout for relative paths. "
-                             "Pass the same explicit worktree to each project tool; selection is not shared."}
+                "path_rule": "Project and file tools accept optional project/worktree for relative paths. "
+                             "Pass the same explicit worktree to each tool; selection is not shared."}
