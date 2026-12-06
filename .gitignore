@@ -9,6 +9,8 @@ venv/
 build/
 
 # Local runtime & secrets (never commit)
+.state/
+bin/
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm

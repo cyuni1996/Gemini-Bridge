@@ -2351,3 +2351,339 @@ button:disabled {
   padding: 2px 8px;
   font-size: 11.5px;
 }
+
+/* ============================================================
+ * 顶部常驻灵动状态栏（对齐 Gemini 网页端哑光胶囊与克制光晕）
+ * ============================================================ */
+.status-dock {
+  margin: 2px 14px 10px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--surface-elevated) 62%, var(--surface)) 0%,
+    var(--surface) 100%
+  );
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-card);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  transition: border-color 0.2s ease, box-shadow 0.25s ease;
+}
+
+.status-dock[data-calling="true"] {
+  border-color: color-mix(in srgb, var(--cobalt) 55%, var(--border-strong));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cobalt) 28%, transparent),
+              0 10px 26px -14px rgba(51, 103, 232, 0.45);
+}
+
+.dock-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.dock-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.dock-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--ink-muted);
+}
+
+.status-dock[data-state="ready"] .dock-dot {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+}
+
+.status-dock[data-state="offline"] .dock-dot {
+  background: var(--warn-dot);
+  box-shadow: 0 0 0 3px var(--warn-soft);
+}
+
+.status-dock[data-state="error"] .dock-dot {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
+.status-dock[data-state="busy"] .dock-dot,
+.status-dock[data-calling="true"] .dock-dot {
+  background: var(--cobalt);
+  box-shadow: 0 0 0 3px var(--cobalt-soft);
+  animation: dockPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes dockPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.18); opacity: 0.65; }
+}
+
+.dock-title-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+
+.dock-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
+}
+
+.dock-sub {
+  font-size: 11px;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.25;
+}
+
+.dock-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.dock-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.dock-pill-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.dock-pill-btn.primary {
+  background: var(--cobalt);
+  border-color: transparent;
+  color: var(--cobalt-ink);
+}
+
+.dock-pill-btn.primary:hover:not(:disabled) {
+  background: var(--cobalt-hover);
+}
+
+.dock-pill-btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-secondary);
+}
+
+.dock-pill-btn.ghost:hover:not(:disabled) {
+  background: var(--surface-elevated);
+  color: var(--ink);
+}
+
+.dock-url-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 4px 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+
+.dock-url-text {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: all;
+}
+
+.dock-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.dock-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.dock-action-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.dock-action-btn.accent {
+  background: var(--cobalt-soft);
+  border-color: color-mix(in srgb, var(--cobalt) 30%, transparent);
+  color: var(--cobalt-soft-ink);
+}
+
+.dock-action-btn.accent:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cobalt) 22%, transparent);
+}
+
+/* iOS / 灵动岛同款圆角拨动开关 */
+.gb-toggle-pill {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
+  flex: none;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
+}
+
+.gb-toggle-pill::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--ink-secondary);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease;
+}
+
+.gb-toggle-pill[aria-checked="true"] {
+  background: var(--cobalt);
+  border-color: var(--cobalt);
+}
+
+.gb-toggle-pill[aria-checked="true"]::after {
+  transform: translateX(16px);
+  background: #ffffff;
+}
+
+/* 总览偏好与引导卡片 */
+.pref-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pref-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.pref-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.pref-desc {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.pref-divider {
+  height: 1px;
+  background: var(--border);
+}
+
+.guide-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  line-height: 1.45;
+}
+
+.guide-form {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.guide-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.guide-input,
+.guide-select {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--code-bg);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.guide-input:focus,
+.guide-select:focus {
+  outline: none;
+  border-color: var(--cobalt);
+}

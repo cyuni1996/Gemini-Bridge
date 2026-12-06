@@ -109,8 +109,13 @@ def filesystem_files(projects, checkout, folder, include_ignored):
 
 
 def files_under(projects, checkout, folder, ignored=False):
+    if folder.is_file():
+        if any(part.casefold() == ".git" for part in folder.relative_to(checkout).parts):
+            return
+        yield folder
+        return
     if not folder.is_dir():
-        raise ValueError("Search scope must be a directory.")
+        raise ValueError("Search scope must be a file or directory.")
     if not ignored:
         rel = folder.relative_to(checkout).as_posix()
         try:

@@ -53,7 +53,7 @@ class Projects:
     """The owner registers trusted checkouts and task commands outside the shared root."""
     def __init__(self, config, root, bridge):
         self._snapshot = contextvars.ContextVar("project_registry_snapshot", default=None)
-        self._config = json.loads(Path(config).read_text(encoding="utf-8"))
+        self._config = json.loads(Path(config).read_text(encoding="utf-8-sig"))
         self.guard, self.protected = build_path_guard(root, bridge)
 
     @property

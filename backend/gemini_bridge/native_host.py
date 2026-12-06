@@ -2,9 +2,14 @@
 
 import http.client
 import json
+import os
+import signal
 import sqlite3
 import struct
+import subprocess
 import sys
+import time
+from pathlib import Path
 
 from . import __version__
 from .control_store import Problem, Store
@@ -28,13 +33,138 @@ def health(directory):
         if (reply.status == 200 and reply.read(16) == b"ready\n"
             and reply.getheader("X-Gemini-Bridge-Enforcement") == "v1"
             and reply.getheader("X-Gemini-Bridge-Catalog") == runtime["origin"]):
-            return runtime["origin"], {"port": runtime["port"], "version": __version__,
-                                       "origin": runtime["origin"]}
+            origin = runtime["origin"]
+            mcp_path = runtime.get("mcpPath") or "/mcp"
+            return origin, {
+                "port": runtime["port"],
+                "version": __version__,
+                "origin": origin,
+                "authMode": runtime.get("authMode") or "oauth",
+                "mcpPath": mcp_path,
+                "mcpUrl": f"{origin}{mcp_path}",
+                "pid": runtime.get("pid"),
+            }
     except (OSError, http.client.HTTPException):
         pass
     finally:
         connection.close()
     return None, {}
+
+
+
+def _service_log_tail(directory: Path, max_chars: int = 800) -> str:
+    log_path = directory / "service.log"
+    if not log_path.is_file():
+        return ""
+    try:
+        raw = log_path.read_bytes()[-4096:]
+        return raw.decode("utf-8", errors="replace").strip()[-max_chars:]
+    except OSError:
+        return ""
+
+
+def _find_listening_pid_windows(port: int) -> int | None:
+    if os.name != "nt" or not port:
+        return None
+    try:
+        res = subprocess.run(
+            ["netstat", "-ano", "-p", "TCP"],
+            capture_output=True, text=True, timeout=4,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        needle = f"127.0.0.1:{port}"
+        for line in res.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 5 and parts[1] == needle and parts[3].upper() == "LISTENING":
+                pid = int(parts[4])
+                if pid > 0 and pid != os.getpid():
+                    return pid
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def _start_local_service(directory: Path, request: dict) -> dict:
+    instance, svc = health(directory)
+    if instance:
+        return {"started": False, "alreadyRunning": True, "service": {"state": "ready", **svc}}
+    mode = str(request.get("mode") or "tunnel").strip().lower()
+    if mode not in {"tunnel", "serve"}:
+        raise ValueError("Invalid service mode.")
+    auth_mode = str(request.get("authMode") or "secret-url").strip().lower()
+    if auth_mode not in {"secret-url", "oauth"}:
+        raise ValueError("Invalid auth mode.")
+    cmd = [sys.executable, "-m", "gemini_bridge.cli", mode, "--auth", auth_mode]
+    origin = str(request.get("origin") or "").strip()
+    if origin:
+        cmd.extend(["--origin", origin])
+    token = str(request.get("tunnelToken") or "").strip()
+    if token and mode == "tunnel":
+        cmd.extend(["--tunnel-token", token])
+    port = request.get("port")
+    if port not in (None, ""):
+        port_int = int(port)
+        if not 1024 <= port_int <= 65535:
+            raise ValueError("Port must be between 1024 and 65535.")
+        cmd.extend(["--port", str(port_int)])
+
+    directory.mkdir(parents=True, exist_ok=True)
+    log_path = directory / "service.log"
+    env = os.environ.copy()
+    env["GEMINI_BRIDGE_STATE_DIR"] = str(directory)
+    env["PYTHONUTF8"] = "1"
+    kwargs = {
+        "stdin": subprocess.DEVNULL,
+        "stderr": subprocess.STDOUT,
+        "close_fds": True,
+        "env": env,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = (
+            getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            | getattr(subprocess, "DETACHED_PROCESS", 0)
+            | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        )
+    else:
+        kwargs["start_new_session"] = True
+    with log_path.open("wb") as log_file:
+        proc = subprocess.Popen(cmd, stdout=log_file, **kwargs)
+    pid_file = directory / "service.pid"
+    pid_file.write_text(
+        json.dumps({"pid": proc.pid, "mode": mode, "authMode": auth_mode}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return {"started": True, "pid": proc.pid, "mode": mode, "authMode": auth_mode}
+
+
+def _stop_local_service(directory: Path) -> dict:
+    pids = []
+    runtime = read_json(directory / "runtime.json", {})
+    pid_meta = read_json(directory / "service.pid", {})
+    for candidate in (runtime.get("pid"), pid_meta.get("pid")):
+        if isinstance(candidate, int) and candidate > 0 and candidate != os.getpid() and candidate not in pids:
+            pids.append(candidate)
+    if not pids and isinstance(runtime.get("port"), int):
+        found = _find_listening_pid_windows(runtime["port"])
+        if found:
+            pids.append(found)
+    killed = []
+    for pid in pids:
+        try:
+            if os.name == "nt":
+                subprocess.run(
+                    ["taskkill", "/PID", str(pid), "/T", "/F"],
+                    capture_output=True, timeout=8,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            else:
+                os.kill(pid, signal.SIGTERM)
+            killed.append(pid)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    (directory / "runtime.json").unlink(missing_ok=True)
+    (directory / "service.pid").unlink(missing_ok=True)
+    return {"stopped": True, "pids": killed}
 
 
 def dashboard(directory, store, instance, service):
@@ -58,6 +188,7 @@ def dashboard(directory, store, instance, service):
             )
     except (OSError, KeyError, TypeError, ValueError, AttributeError):
         projects, registry = [], "unavailable"
+    capabilities["serviceControl"] = True
     if store:
         capabilities["ownerNoteScopes"] = True
     summary = store.dashboard(instance) if store else {
@@ -68,7 +199,11 @@ def dashboard(directory, store, instance, service):
             row["policy"].setdefault("command", "ask")
             row["policy"].setdefault("commandAllowPrefixes", [])
     return {
-        "service": {"state": "ready" if instance else "offline", **service},
+        "service": {
+            "state": "ready" if instance else "offline",
+            **service,
+            "logTail": "" if instance else _service_log_tail(directory),
+        },
         "projects": projects,
         "registry": registry,
         "enforcement": "active" if store else "not_installed",
@@ -97,6 +232,9 @@ def dispatch(request, directory=None):
         "notes.cancel": {"id"},
         "session.ticket": {"cid", "path"},
         "session.mode": {"cid", "path", "mode"},
+        "service.start": set(),
+        "service.stop": set(),
+        "service.restart": set(),
     }
     op = request.get("op")
     if not isinstance(op, str) or op not in fields:
@@ -111,6 +249,8 @@ def dispatch(request, directory=None):
         fields[op] |= set(request) & {"draftToken", "lookupOnly"}
     if op == "approvals.list" and "cursor" in request:
         fields[op] = {"cursor"}
+    if op in {"service.start", "service.restart"}:
+        fields[op] |= set(request) & {"mode", "authMode", "origin", "tunnelToken", "port"}
     if request.keys() != fields[op] | {"v", "op"}:
         return error("invalid_request", "Unexpected or missing native message fields.")
     try:
@@ -120,6 +260,14 @@ def dispatch(request, directory=None):
         store = Store(path, note_instance=instance) if instance and path.is_file() else None
         if op == "dashboard.get":
             data = dashboard(directory, store, instance, service)
+        elif op == "service.start":
+            data = _start_local_service(directory, request)
+        elif op == "service.stop":
+            data = _stop_local_service(directory)
+        elif op == "service.restart":
+            _stop_local_service(directory)
+            time.sleep(0.4)
+            data = _start_local_service(directory, request)
         elif not store:
             return error("unavailable", "本机权限服务未就绪。")
         elif op == "session.ticket":

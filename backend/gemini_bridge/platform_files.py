@@ -6,10 +6,24 @@ import re
 import time
 
 
+_WIN_DRIVE_ANCHOR = re.compile(r"^[A-Za-z]:\\$")
+_WIN_UNC_ANCHOR = re.compile(r'^\\\\[^\\/?*:"<>|.][^\\/?*:"<>|]*\\[^\\/?*:"<>|]+\\$')
+
+
+def is_valid_windows_anchor(anchor: str) -> bool:
+    if _WIN_DRIVE_ANCHOR.fullmatch(anchor):
+        return True
+    if _WIN_UNC_ANCHOR.fullmatch(anchor):
+        parts = anchor.strip("\\").split("\\")
+        if len(parts) == 2 and parts[0] not in (".", "..") and parts[1] not in (".", ".."):
+            return True
+    return False
+
+
 def validate_windows_path(value):
     path = PureWindowsPath(value)
-    if path.anchor and not re.fullmatch(r"[A-Za-z]:\\", path.anchor):
-        raise PermissionError("Use a local drive path or a project-relative path.")
+    if path.anchor and not is_valid_windows_anchor(path.anchor):
+        raise PermissionError("Use a local drive path, mapped network drive, or a project-relative path.")
     parts = path.parts[1:] if path.anchor else path.parts
     for part in parts:
         device = part.split(".", 1)[0].rstrip(" ").upper()

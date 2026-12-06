@@ -7,6 +7,8 @@ import stat
 import subprocess
 import sys
 
+from .platform_files import is_valid_windows_anchor
+
 
 class RevealError(ValueError):
     def __init__(self, code, message):
@@ -15,8 +17,15 @@ class RevealError(ValueError):
 
 
 def resolve_target(value, project_id, projects, *, account_access=False):
+    is_win_unc = (
+        os.name == "nt"
+        and isinstance(value, str)
+        and value.startswith("\\")
+        and is_valid_windows_anchor(PureWindowsPath(value).anchor)
+    )
     if (not isinstance(value, str) or not value.strip() or len(value) > 4096
-            or any(ord(char) < 32 for char in value) or value.startswith(("//", "\\"))):
+            or any(ord(char) < 32 for char in value)
+            or (value.startswith(("//", "\\")) and not is_win_unc)):
         raise RevealError("invalid_path", "请输入有效的本机路径。")
     if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", value):
         if os.name != "nt" or not re.match(r"^[A-Za-z]:[\\/]", value):

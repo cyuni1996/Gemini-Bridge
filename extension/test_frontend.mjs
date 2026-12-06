@@ -2701,8 +2701,8 @@ function makeDoc(...cards) {
           latestVersion: "0.1.3",
           latestTag: "v0.1.3",
           hasUpdate: true,
-          repoUrl: "https://github.com/Sword-New-New/Gemini-Bridge",
-          releaseUrl: "https://github.com/Sword-New-New/Gemini-Bridge/releases/tag/v0.1.3",
+          repoUrl: "https://github.com/cyuni1996/Gemini-Bridge",
+          releaseUrl: "https://github.com/cyuni1996/Gemini-Bridge/releases/tag/v0.1.3",
           summary: "新增中途插话与实时工具摘要",
         };
       },

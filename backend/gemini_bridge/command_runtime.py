@@ -65,18 +65,32 @@ class Job:
     stop_reason: str | None = None
     windows_job: object | None = None
 
-    def result(self, tail_bytes=8000):
+    def result(self, tail_bytes=8000, grep=None, tail_lines=None):
         state = "running"
         if self.done.is_set():
             state = self.stop_reason or ("succeeded" if self.proc.returncode == 0 else "failed")
-        out = self.stdout[-tail_bytes:].decode("utf-8", "replace")
-        err = self.stderr[-tail_bytes:].decode("utf-8", "replace")
+        out = self._filter_output(self.stdout, tail_bytes, grep, tail_lines)
+        err = self._filter_output(self.stderr, tail_bytes, grep, tail_lines)
         return CommandResult(
             job_id=self.id, project=self.project, cwd=str(self.cwd), state=state,
             exit_code=self.proc.returncode if self.done.is_set() else None,
             stdout_tail=out, stderr_tail=err,
             elapsed_seconds=round((self.finished or time.monotonic()) - self.started, 3),
         )
+
+    @staticmethod
+    def _filter_output(buf: bytearray, tail_bytes: int, grep: str | None, tail_lines: int | None) -> str:
+        if grep or tail_lines is not None:
+            text = buf.decode("utf-8", "replace")
+            lines = text.splitlines(keepends=True)
+            if grep:
+                needle = grep.casefold()
+                lines = [ln for ln in lines if needle in ln.casefold()]
+            if tail_lines is not None:
+                lines = lines[-tail_lines:]
+            filtered = "".join(lines)
+            return filtered[-tail_bytes:] if len(filtered) > tail_bytes else filtered
+        return buf[-tail_bytes:].decode("utf-8", "replace")
 
 
 class CommandJobs:
@@ -90,7 +104,8 @@ class CommandJobs:
             raise PermissionError("Unknown command job for this connection.")
         return job
 
-    async def run(self, command, cwd, cid, project, timeout, background, bind_job=None, prepare_command=None):
+    async def run(self, command, cwd, cid, project, timeout, background, bind_job=None, prepare_command=None,
+                  grep=None, tail_lines=None):
         active = self.starting + sum(not job.done.is_set() for job in self.jobs.values())
         if active >= MAX_ACTIVE:
             raise ValueError("Too many commands are running. Stop a job and retry.")
@@ -141,7 +156,7 @@ class CommandJobs:
                 with anyio.move_on_after(timeout):
                     await job.done.wait()
             await anyio.lowlevel.checkpoint_if_cancelled()
-            return job.result()
+            return job.result(grep=grep, tail_lines=tail_lines)
         except asyncio.CancelledError:
             if job is not None:
                 with anyio.CancelScope(shield=True):
@@ -241,24 +256,31 @@ def register_commands(ctx):
                      command_prefix=command_prefix(command))
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=True))
-    async def run_command(command: Annotated[str, Field(min_length=1, max_length=4000)],
+    async def run_command(command: Annotated[str, Field(min_length=1, max_length=16000)],
                           cwd: str = ".",
                           timeout_seconds: Annotated[float, Field(
                               gt=0, le=1800, description="Foreground wait in seconds. For long tests, request up to 1800 (30 minutes)."
                           )] = 60,
-                          background: bool = False, project: str | None = None,
+                          background: bool = False,
+                          grep: str | None = None,
+                          tail_lines: Annotated[int | None, Field(ge=1, le=2000)] = None,
+                          project: str | None = None,
                           worktree: str | None = None) -> CommandResult:
-        """Run an owner-approved local shell command in a local project directory (在本机项目目录运行终端命令、测试或构建脚本，需本机确认). The working directory is project-scoped; commands use the local OS account. Use regular file and Git tools for those operations. Supply background=true for a local dev server. If it outlives the foreground wait, use command_status or stop_command with job_id."""
+        """Run an owner-approved local shell command in a local project directory (在本机项目目录运行终端命令、测试或构建脚本，需本机确认). The working directory is project-scoped; commands use the local OS account. Use regular file and Git tools for those operations. Supply background=true for a local dev server. Optional grep/tail_lines filter noisy stdout/stderr. If it outlives the foreground wait, use command_status or stop_command with job_id."""
         cid, scope, _ = ctx.current_call()
         return await jobs.run(command, Path(scope.targets[0]), cid, scope.project, timeout_seconds, background,
                               bind_job=getattr(ctx.mcp.permissions, "bind_job", None),
-                              prepare_command=getattr(ctx.mcp.permissions, "prepare_command", None))
+                              prepare_command=getattr(ctx.mcp.permissions, "prepare_command", None),
+                              grep=grep, tail_lines=tail_lines)
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, openWorldHint=False))
-    async def command_status(job_id: str, tail_bytes: Annotated[int, Field(ge=1, le=LOG_LIMIT)] = 8000) -> CommandResult:
-        """Read the last stdout and stderr, status and exit code of your command."""
+    async def command_status(job_id: str,
+                             tail_bytes: Annotated[int, Field(ge=1, le=LOG_LIMIT)] = 8000,
+                             grep: str | None = None,
+                             tail_lines: Annotated[int | None, Field(ge=1, le=2000)] = None) -> CommandResult:
+        """Read the last stdout and stderr, status and exit code of your command. Optional grep/tail_lines filter output."""
         cid, _, _ = ctx.current_call()
-        return jobs.lookup(job_id, cid).result(tail_bytes)
+        return jobs.lookup(job_id, cid).result(tail_bytes, grep=grep, tail_lines=tail_lines)
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False))
     async def stop_command(job_id: str) -> CommandResult:

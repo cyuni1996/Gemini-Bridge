@@ -208,7 +208,7 @@ def start_named_tunnel_process(token, origin, port):
     env = os.environ.copy()
     env["TUNNEL_TOKEN"] = cleaned_token
     proc = subprocess.Popen(
-        [executable, "tunnel", "--no-autoupdate", "run"],
+        [executable, "tunnel", "--no-autoupdate", *quick_tunnel_protocol_args(), "run"],
         env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
@@ -300,7 +300,7 @@ def run(directory, args, *, mode=None, on_ready=None, stop_event=None, external_
             runtime = directory / "runtime.json"
             write_json(runtime, {
                 "port": port, "origin": origin, "nonce": nonce,
-                "authMode": auth_mode, "mcpPath": mcp_path,
+                "authMode": auth_mode, "mcpPath": mcp_path, "pid": os.getpid(),
             })
             if on_ready is not None:
                 on_ready(origin, service, mcp_path, auth_mode)

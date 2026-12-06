@@ -1103,7 +1103,7 @@ export function renderPermissionsPanel(container, state, handlers) {
       ]),
       el("span", {
         class: "mode-card-desc",
-        text: "全部本机权限均自动放行，不再询问（网页小卡片跳过开关在页面内 Bridge「设置」里控制）。",
+        text: "全部本机权限均自动放行，不再逐次弹窗询问。",
       }),
     ]
   );
@@ -1118,6 +1118,32 @@ export function renderPermissionsPanel(container, state, handlers) {
       autoCard,
     ])
   );
+
+  if (handlers?.onToggleSkipWebConsent) {
+    const checked = Boolean(state.skipWebConsent);
+    const toggleBtn = el("button", {
+      type: "button",
+      class: "gb-toggle-pill",
+      role: "switch",
+      "aria-checked": String(checked),
+      "aria-label": "自动跳过网页权限确认卡",
+    });
+    toggleBtn.addEventListener("click", () => handlers.onToggleSkipWebConsent());
+    container.append(
+      el("div", { class: "pref-card", style: "margin-top:10px;" }, [
+        el("div", { class: "pref-row" }, [
+          el("div", { class: "pref-copy" }, [
+            el("div", { class: "pref-title", text: "自动跳过网页权限确认卡" }),
+            el("div", {
+              class: "pref-desc",
+              text: "静默点击 @Gemini / @Gemini Bridge 确认卡的「始终允许」",
+            }),
+          ]),
+          toggleBtn,
+        ]),
+      ])
+    );
+  }
 
   if (simpleMode === "custom") {
     const customNote = summary.detail
@@ -1352,6 +1378,169 @@ export function renderPermissionsPanel(container, state, handlers) {
 }
 
 // ============================================================
+// 0. 顶部常驻灵动状态栏（所有标签页共享，对齐 Gemini 网页胶囊风格）
+// ============================================================
+export function renderStatusDock(container, state, handlers) {
+  if (!container) return;
+  container.replaceChildren();
+
+  if (state.transportError) {
+    container.dataset.state = "error";
+    container.dataset.calling = "false";
+    container.append(
+      el("div", { class: "dock-row" }, [
+        el("div", { class: "dock-status" }, [
+          el("span", { class: "dock-dot", "aria-hidden": "true" }),
+          el("div", { class: "dock-title-wrap" }, [
+            el("span", { class: "dock-title", text: "本机通信未连接" }),
+            el("span", { class: "dock-sub", text: state.transportError || "请检查 Native Host 注册状态" }),
+          ]),
+        ]),
+        el("div", { class: "dock-controls" }, [
+          (() => {
+            const btn = el("button", { type: "button", class: "dock-pill-btn primary", text: "重试" });
+            btn.addEventListener("click", () => handlers.onRefresh?.());
+            return btn;
+          })(),
+        ]),
+      ])
+    );
+    return;
+  }
+
+  const dash = state.dashboard;
+  if (!dash) {
+    container.dataset.state = "loading";
+    container.dataset.calling = "false";
+    container.append(
+      el("div", { class: "dock-row" }, [
+        el("div", { class: "dock-status" }, [
+          el("span", { class: "dock-dot", "aria-hidden": "true" }),
+          el("div", { class: "dock-title-wrap" }, [
+            el("span", { class: "dock-title", text: "正在检测本机服务…" }),
+            el("span", { class: "dock-sub", text: "读取本地状态与连接信息" }),
+          ]),
+        ]),
+      ])
+    );
+    return;
+  }
+
+  const svc = dash.service || {};
+  const svcReady = svc.state === "ready";
+  const svcBusy = Boolean(state.serviceActionBusy);
+  const canControlService = Boolean(dash.capabilities?.serviceControl && handlers?.onStartLocalService);
+  const mcpUrl = String(svc.mcpUrl || (svc.origin ? `${svc.origin}${svc.mcpPath || "/mcp"}` : "")).trim();
+  const activeCalls = Array.isArray(dash.activeCalls) ? dash.activeCalls : [];
+  const isCalling = svcReady && activeCalls.length > 0;
+
+  container.dataset.state = svcBusy ? "busy" : svcReady ? "ready" : "offline";
+  container.dataset.calling = String(isCalling);
+
+  const primaryTitle = svcBusy
+    ? state.serviceActionLabel || "处理中…"
+    : isCalling
+      ? `正在执行 · ${formatAction(activeCalls[0]?.action || activeCalls[0]?.tool)}`
+      : svcReady
+        ? `本机已就绪${svc.port ? ` · :${svc.port}` : ""}`
+        : "本机服务未启动";
+
+  const authLabel = svc.authMode === "secret-url" ? "私密网址" : svc.authMode === "oauth" ? "OAuth" : "";
+  const subParts = [];
+  if (svcReady) {
+    subParts.push(`${dash.connections.length} 个客户端`);
+    if (dash.pendingCount > 0) subParts.push(`${dash.pendingCount} 项待审批`);
+    if (authLabel) subParts.push(authLabel);
+  } else {
+    subParts.push(canControlService ? "点击右侧启动，后台自动开启隧道" : "等待本机服务启动");
+  }
+
+  const controls = [];
+  if (canControlService) {
+    if (svcReady) {
+      const restartBtn = el("button", {
+        type: "button",
+        class: "dock-pill-btn",
+        disabled: svcBusy,
+        text: "重启",
+      });
+      restartBtn.addEventListener("click", () => handlers.onRestartLocalService?.());
+      const stopBtn = el("button", {
+        type: "button",
+        class: "dock-pill-btn ghost",
+        disabled: svcBusy,
+        text: "停止",
+      });
+      stopBtn.addEventListener("click", () => handlers.onStopLocalService?.());
+      controls.push(restartBtn, stopBtn);
+    } else {
+      const startBtn = el("button", {
+        type: "button",
+        class: "dock-pill-btn primary",
+        disabled: svcBusy,
+        text: svcBusy ? "启动中…" : "启动服务",
+      });
+      startBtn.addEventListener("click", () => handlers.onStartLocalService?.());
+      controls.push(startBtn);
+    }
+  }
+
+  container.append(
+    el("div", { class: "dock-row" }, [
+      el("div", { class: "dock-status" }, [
+        el("span", { class: "dock-dot", "aria-hidden": "true" }),
+        el("div", { class: "dock-title-wrap" }, [
+          el("span", { class: "dock-title", text: primaryTitle }),
+          el("span", { class: "dock-sub", text: subParts.join(" · ") }),
+        ]),
+      ]),
+      controls.length > 0 ? el("div", { class: "dock-controls" }, controls) : null,
+    ])
+  );
+
+  if (svcReady && mcpUrl) {
+    const copyBtn = el("button", {
+      type: "button",
+      class: "dock-pill-btn primary",
+      text: "复制网址",
+    });
+    copyBtn.addEventListener("click", () => handlers.onCopyMcpUrl?.(mcpUrl));
+    container.append(
+      el("div", { class: "dock-url-bar", title: mcpUrl }, [
+        el("span", { class: "dock-url-text", text: mcpUrl }),
+        copyBtn,
+      ])
+    );
+  }
+
+  if (svcReady && (handlers?.onActivatePageConnector || handlers?.onFillPageTicket)) {
+    const busy = Boolean(state.pageActionBusy);
+    const actBtns = [];
+    if (handlers?.onActivatePageConnector) {
+      const btn = el("button", {
+        type: "button",
+        class: "dock-action-btn accent",
+        disabled: busy,
+        text: busy ? "处理中…" : "连接当前对话",
+      });
+      btn.addEventListener("click", () => handlers.onActivatePageConnector());
+      actBtns.push(btn);
+    }
+    if (handlers?.onFillPageTicket) {
+      const btn = el("button", {
+        type: "button",
+        class: "dock-action-btn",
+        disabled: busy,
+        text: "填入会话凭证",
+      });
+      btn.addEventListener("click", () => handlers.onFillPageTicket());
+      actBtns.push(btn);
+    }
+    container.append(el("div", { class: "dock-actions" }, actBtns));
+  }
+}
+
+// ============================================================
 // 3. 总览面板
 // ============================================================
 export function renderOverviewPanel(container, state, handlers) {
@@ -1371,36 +1560,104 @@ export function renderOverviewPanel(container, state, handlers) {
   const svcReady = dash.service?.state === "ready";
   const enforced = dash.enforcement === "active";
 
-  const statGrid = el("section", { class: "stat-grid", "aria-label": "本机运行概况" }, [
-    el("div", { class: "stat-tile" }, [
-      el("span", { class: "stat-label", text: "本机服务" }),
-      el("span", { class: "stat-value" }, [
-        el("span", { class: "stat-dot", "data-tone": svcReady ? "allow" : "deny", "aria-hidden": "true" }),
-        svcReady ? "在线" : "离线",
-      ]),
-    ]),
-    el("div", { class: "stat-tile" }, [
-      el("span", { class: "stat-label", text: "权限拦截" }),
-      el("span", { class: "stat-value" }, [
-        el("span", { class: "stat-dot", "data-tone": enforced ? "allow" : "ask", "aria-hidden": "true" }),
-        enforced ? "已启用" : "未接入",
-      ]),
-    ]),
-    el("div", { class: "stat-tile" }, [
-      el("span", { class: "stat-label", text: "外部连接" }),
-      el("span", { class: "stat-value", text: `${dash.connections.length} 个` }),
-    ]),
-    el("div", { class: "stat-tile" }, [
-      el("span", { class: "stat-label", text: "待确认操作" }),
-      el("span", { class: "stat-value", text: `${dash.pendingCount} 项` }),
-    ]),
-  ]);
-  container.append(statGrid);
-
-  if (!svcReady) {
-    container.append(renderSetupGuide(state, handlers));
+  // 从总览点击某项目的「配置权限」后，直接在总览内进入该项目权限编辑子视图
+  if (
+    state.overviewEditingProjectId &&
+    dash.projects.some((p) => p.id === state.overviewEditingProjectId)
+  ) {
+    const editingProj = dash.projects.find((p) => p.id === state.overviewEditingProjectId);
+    const backBtn = el("button", {
+      type: "button",
+      class: "btn btn-ghost",
+      text: "← 返回总览",
+    });
+    backBtn.addEventListener("click", () => handlers.onCloseProjectPermissions?.());
+    container.append(
+      el(
+        "div",
+        {
+          class: "section-head",
+          style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;",
+        },
+        [
+          backBtn,
+          el("span", {
+            class: "project-name",
+            style: "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;",
+            text: editingProj?.id || state.overviewEditingProjectId,
+          }),
+        ]
+      )
+    );
+    const editorHost = el("div", { class: "overview-perm-editor" });
+    renderPermissionsPanel(editorHost, state, handlers);
+    container.append(editorHost);
     return;
   }
+
+  const svc = dash.service || {};
+  const canControlService = Boolean(dash.capabilities?.serviceControl && handlers?.onStartLocalService);
+
+  // 新连接引导与高级启动参数卡（离线或无连接时自动展开，正常运行时默认收起；权限相关开关统一在各项目「配置权限」中调整）
+  const prefCard = el("section", { class: "pref-card", "aria-label": "新连接引导与启动参数" });
+
+  if (!svcReady && svc.logTail) {
+    const logDetails = el("details", { class: "log-details" });
+    logDetails.append(
+      el("summary", { text: "查看最近启动日志" }),
+      el("pre", { class: "log-pre", text: svc.logTail })
+    );
+    prefCard.append(logDetails, el("div", { class: "pref-divider" }));
+  }
+
+  const guideDetails = el("details", {
+    class: "log-details",
+    open: !svcReady || dash.connections.length === 0,
+  });
+  const guideBody = el("div", { class: "guide-steps" }, [
+    el("div", { text: "1. 在顶部状态栏点「启动服务」，等待 3–5 秒后点「复制网址」。" }),
+    el("div", { text: "2. 打开 Gemini「设置 → MCP 服务器」粘贴网址保存；在应用操作中可将「只读 / 写入」改为始终允许。" }),
+    el("div", { text: "3. 回到对话页点顶部「连接当前对话」，即可直接读写本机项目。" }),
+  ]);
+
+  if (canControlService && state.serviceOptions && handlers?.onUpdateServiceOption) {
+    const opts = state.serviceOptions;
+    const mkInput = (labelText, field, placeholder, type = "text") => {
+      const inp = el("input", {
+        class: "guide-input",
+        type,
+        value: opts[field] || "",
+        placeholder,
+      });
+      inp.addEventListener("input", () => handlers.onUpdateServiceOption(field, inp.value));
+      return el("label", { class: "guide-field" }, [el("span", { text: labelText }), inp]);
+    };
+    const modeSel = el("select", { class: "guide-select" }, [
+      el("option", { value: "tunnel", text: "tunnel（Cloudflare 公网隧道，推荐）", selected: opts.mode === "tunnel" }),
+      el("option", { value: "serve", text: "serve（仅本机监听 / 自行反代）", selected: opts.mode === "serve" }),
+    ]);
+    modeSel.addEventListener("change", () => handlers.onUpdateServiceOption("mode", modeSel.value));
+    const authSel = el("select", { class: "guide-select" }, [
+      el("option", { value: "secret-url", text: "私密网址（免 OAuth 跳转，推荐）", selected: opts.authMode === "secret-url" }),
+      el("option", { value: "oauth", text: "OAuth 配对模式", selected: opts.authMode === "oauth" }),
+    ]);
+    authSel.addEventListener("change", () => handlers.onUpdateServiceOption("authMode", authSel.value));
+
+    guideBody.append(
+      el("div", { class: "guide-form" }, [
+        el("div", { class: "pref-title", text: "启动参数（修改后点顶部「重启」生效）" }),
+        el("label", { class: "guide-field" }, [el("span", { text: "运行模式" }), modeSel]),
+        el("label", { class: "guide-field" }, [el("span", { text: "鉴权方式" }), authSel]),
+        mkInput("固定域名（可选）", "origin", "留空自动申请临时隧道"),
+        mkInput("Cloudflare Named Tunnel Token（可选）", "tunnelToken", "留空使用免费 Quick Tunnel", "password"),
+        mkInput("本机端口（可选，默认 47645）", "port", "47645", "number"),
+      ])
+    );
+  }
+
+  guideDetails.append(el("summary", { text: "新连接引导与启动参数" }), guideBody);
+  prefCard.append(guideDetails);
+  container.append(prefCard);
 
   if (Array.isArray(dash.plugins) && dash.plugins.length > 0) {
     container.append(
@@ -1414,16 +1671,6 @@ export function renderOverviewPanel(container, state, handlers) {
     }
     container.append(chips);
   }
-
-  container.append(
-    el("p", {
-      class: "section-sub",
-      text:
-        dash.mode === "preview"
-          ? "当前为本地预览模式，仅展示演示数据，不会读写本机真实项目。"
-          : "状态仅反映本机 Gemini Bridge 服务在线情况，不代表浏览器中的 Gemini 网页已关联或已登录。",
-    })
-  );
 
   container.append(
     el("div", { class: "section-head" }, [
@@ -1441,23 +1688,41 @@ export function renderOverviewPanel(container, state, handlers) {
     return;
   }
 
-  const activeConnId = state.selectedConnectionId || dash.connections[0]?.id || "";
+  const activeConnIds = new Set((dash.connections ?? []).map((c) => c.id));
+  const activeConnId = activeConnIds.has(state.selectedConnectionId)
+    ? state.selectedConnectionId
+    : dash.connections[0]?.id || "";
+  const plugins = Array.isArray(dash.plugins) ? dash.plugins : [];
 
   for (const project of dash.projects) {
-    const polEntry = dash.policies.find(
-      (p) => p.projectId === project.id && p.policy?.connectionId === activeConnId
-    );
+    const polEntry =
+      dash.policies.find((p) => p.projectId === project.id && p.policy?.connectionId === activeConnId) ||
+      dash.policies.find((p) => p.projectId === project.id && activeConnIds.has(p.policy?.connectionId));
     const pol = polEntry?.policy;
+    const polSummary = enforced && pol ? describePolicySummary(pol, project, plugins) : null;
+    const hasCmd = Boolean(pol && Object.prototype.hasOwnProperty.call(pol, "command"));
     const summaryText = !enforced
       ? "权限拦截未接入"
       : pol
-        ? `读:${TRI_SHORT[pol.read] ?? "禁"} / 写:${TRI_SHORT[pol.write] ?? "禁"} / 删:${TRI_SHORT[pol.delete] ?? "禁"}`
+        ? `读:${TRI_SHORT[pol.read] ?? "禁"} / 写:${TRI_SHORT[pol.write] ?? "禁"} / 删:${TRI_SHORT[pol.delete] ?? "禁"}${hasCmd ? ` / 命令:${TRI_SHORT[pol.command] ?? "禁"}` : ""}`
         : "未授权（默认全部禁止）";
+    const statusTag = !enforced
+      ? null
+      : polSummary?.mode === "auto"
+        ? el("span", { class: "tag", "data-tone": "allow", text: "已完全放开" })
+        : polSummary?.mode === "approve"
+          ? el("span", { class: "tag", "data-tone": "ask", text: "审批模式" })
+          : pol
+            ? el("span", { class: "tag", "data-tone": polSummary?.elevated ? "allow" : "neutral", text: polSummary?.label || "自定义" })
+            : el("span", { class: "tag", "data-tone": "deny", text: "未授权" });
 
     const card = el("article", { class: "project-item" }, [
       el("div", { class: "project-head" }, [
         el("span", { class: "project-name", text: project.id }),
-        project.isDefault ? el("span", { class: "tag", "data-tone": "neutral", text: "默认登记" }) : null,
+        el("div", { style: "display:inline-flex;align-items:center;gap:6px;" }, [
+          statusTag,
+          project.isDefault ? el("span", { class: "tag", "data-tone": "neutral", text: "默认登记" }) : null,
+        ]),
       ]),
       el("p", { class: "project-path mono", text: project.path }),
     ]);

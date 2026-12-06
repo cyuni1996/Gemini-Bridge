@@ -273,9 +273,9 @@ export function scanGeminiConsentCards(root = document, ignoreRoot = null) {
       .replace(/\s+/g, " ")
       .trim();
 
-    // 提取来源应用名（如 remy-confirmation-card-v2 内的 h3 "Gemini Bridge"）
+    // 提取来源应用名（如 remy-confirmation-card-v2 内的 h3 或 gem-banner 标题槽 "Gemini Bridge"）
     let source = "";
-    const headingEl = hideEl.querySelector("h1, h2, h3, h4");
+    const headingEl = hideEl.querySelector(`h1, h2, h3, h4, ${GEM_BANNER_TITLE_SELECTOR}`);
     if (headingEl) {
       source = (headingEl.innerText || headingEl.textContent || "").replace(/\s+/g, " ").trim();
     }

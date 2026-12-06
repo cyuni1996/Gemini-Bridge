@@ -19,9 +19,10 @@ from gemini_bridge.platform_files import validate_windows_path
 
 class WindowsPolicies(unittest.TestCase):
     def test_paths(self):
-        for path in (r"C:\项目\a.txt", r"D:\space here\readme.md", r"E:\界面", r"图片\图.png"):
+        for path in (r"C:\项目\a.txt", r"D:\space here\readme.md", r"E:\界面", r"图片\图.png",
+                     r"\\server\share\game\a.txt", r"\\192.168.31.150\nvme\proj"):
             validate_windows_path(path)
-        for path in (r"C:relative", r"\rooted", r"\\server\share", r"\\?\D:\file",
+        for path in (r"C:relative", r"\rooted", r"\\.\PhysicalDrive0", r"\\?\D:\file",
                      r"D:\a:stream", r"dir\NUL.txt", "com¹.png", "LPT9", "conout$",
                      r"demo\..\outside", "trailing.", "bad "):
             with self.subTest(path=path), self.assertRaises(PermissionError):

@@ -26,6 +26,7 @@ FILES = {
     "read_file": "read",
     "read_image": "read",
     "write_file": "write",
+    "write_files": "write",
     "create_directory": "write",
     "create_upload_url": "write",
     "create_download_url": "read",
@@ -108,7 +109,7 @@ def preview(action, args, scope):
     if action == "apply_patch":
         sha, before = read_text(paths[0])
         if sha != args["expected_sha256"]:
-            raise ValueError("Stale sha256; read the file again.")
+            raise ValueError(f"Stale sha256. Current sha256={sha}; read the file again.")
         diff = unified(before, make_edit(before, [Edit(**e) for e in args["edits"]]), str(paths[0]))
     elif action == "write_file" and args["encoding"] == "utf8":
         if len(args["content"]) <= 96000 and (
@@ -119,6 +120,24 @@ def preview(action, args, scope):
                 diff = unified(before, args["content"], str(paths[0]))
             except (UnicodeError, ValueError):
                 pass
+    elif action == "write_files":
+        parts = []
+        for item, target in zip(args["files"], paths):
+            if item.get("encoding", "utf8") != "utf8" or len(item["content"]) > 48000:
+                continue
+            if target.exists() and (not target.is_file() or target.stat().st_size > 48000):
+                continue
+            try:
+                before = read_text(target)[1] if target.exists() else ""
+                chunk = unified(before, item["content"], str(target))
+                if chunk:
+                    parts.append(chunk)
+            except (UnicodeError, ValueError):
+                pass
+            if sum(len(x) for x in parts) > 1800:
+                break
+        if parts:
+            diff = "\n".join(parts)
     if diff and len(diff) > 1800:
         diff = diff[:1770] + "\n…（差异已截断）"
     return signature, diff
@@ -273,7 +292,9 @@ class Resolver:
                 detail = a["mode"]
         elif action in FILES or action == "move_file":
             values = (
-                a["paths"]
+                [f["path"] for f in a["files"]]
+                if action == "write_files"
+                else a["paths"]
                 if action == "create_download_urls"
                 else ([a["source"], a["destination"]] if action == "move_file" else [a["path"]])
             )
@@ -294,6 +315,9 @@ class Resolver:
             }.get(action, "")
             if action == "write_file":
                 detail = f"写入 {len(a['content'])} 个{a['encoding']}字符，允许覆盖={a['overwrite']}。"
+            elif action == "write_files":
+                total_chars = sum(len(f["content"]) for f in a["files"])
+                detail = f"批量写入 {len(a['files'])} 个文件（共 {total_chars} 字符）。"
         elif action in ("git_read", "git_exec"):
             checkout = self.projects.file_path(a["repo_path"])
             project_roots = self.project_roots(checkouts)

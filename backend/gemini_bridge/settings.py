@@ -23,7 +23,7 @@ def state_dir():
 
 def read_json(path, default):
     try:
-        with path.open(encoding="utf-8") as source:
+        with path.open(encoding="utf-8-sig") as source:
             return json.load(source)
     except FileNotFoundError:
         return default

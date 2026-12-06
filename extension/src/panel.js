@@ -17,30 +17,33 @@ import {
   openSkillFolder,
   pickFolderAndAdd,
   restartDesktopService,
+  restartLocalService,
   rotateSecretUrl,
   saveProjectPolicy,
   setAlwaysOnTop,
   setPreviewScenario,
   startDesktopService,
+  startLocalService,
   stopCall,
   stopDesktopService,
+  stopLocalService,
 } from "./client.js";
 import {
   formatRemaining,
   renderActivityPanel,
   renderApprovalsPanel,
   renderOverviewPanel,
-  renderPermissionsPanel,
+  renderStatusDock,
 } from "./renderers.js";
 
 const $ = (id) => document.getElementById(id);
 
-const TABS = ["approvals", "permissions", "overview", "activity"];
+const TABS = ["overview", "approvals", "activity"];
 const THEME_CYCLE = ["auto", "light", "dark"];
 const THEME_LABELS = { auto: "自动", light: "浅色", dark: "深色" };
 
 const state = {
-  activeTab: "approvals",
+  activeTab: "overview",
   theme: "auto",
   loading: false,
   transportError: null,
@@ -64,6 +67,18 @@ const state = {
 
   selectedConnectionId: "",
   selectedProjectId: "",
+  overviewEditingProjectId: null,
+  skipWebConsent: true,
+  pageActionBusy: false,
+  serviceActionBusy: false,
+  serviceActionLabel: "",
+  serviceOptions: {
+    mode: "tunnel",
+    authMode: "secret-url",
+    origin: "",
+    tunnelToken: "",
+    port: "",
+  },
   moreSettingsOpen: false,
   riskConfirm: null,
   policyDraft: null,
@@ -352,7 +367,12 @@ function setActiveTab(tabName, moveFocus = false) {
   if (!TABS.includes(tabName)) return;
   const prevTab = state.activeTab;
   state.activeTab = tabName;
-  if (prevTab !== tabName && (prevTab === "permissions" || tabName === "permissions")) {
+  if (prevTab !== tabName) {
+    state.overviewEditingProjectId = null;
+    state.moreSettingsOpen = false;
+    state.riskConfirm = null;
+  } else if (tabName === "overview" && state.overviewEditingProjectId) {
+    state.overviewEditingProjectId = null;
     state.moreSettingsOpen = false;
     state.riskConfirm = null;
   }
@@ -360,13 +380,15 @@ function setActiveTab(tabName, moveFocus = false) {
     const btn = $(`tab-${name}`);
     const panel = $(`panel-${name}`);
     const active = name === tabName;
-    btn.setAttribute("aria-selected", String(active));
-    btn.tabIndex = active ? 0 : -1;
-    panel.hidden = !active;
-    if (active && moveFocus) btn.focus();
+    if (btn) {
+      btn.setAttribute("aria-selected", String(active));
+      btn.tabIndex = active ? 0 : -1;
+      if (active && moveFocus) btn.focus();
+    }
+    if (panel) panel.hidden = !active;
   }
-  if (tabName === "permissions") {
-    renderPermissionsPanel($("panel-permissions"), state, handlers);
+  if (tabName === "overview") {
+    renderOverviewPanel($("panel-overview"), state, handlers);
   }
   updateHeaderAndBanners();
 }
@@ -474,30 +496,145 @@ const handlers = {
     state.policySaveMessage = "";
     state.policySaveCode = null;
     syncPolicySelection(true);
-    renderPermissionsPanel($("panel-permissions"), state, handlers);
     renderOverviewPanel($("panel-overview"), state, handlers);
   },
 
   onSelectProject(projectId) {
     state.selectedProjectId = projectId;
+    if (state.overviewEditingProjectId) state.overviewEditingProjectId = projectId;
     state.riskConfirm = null;
     state.policySaveState = "idle";
     state.policySaveMessage = "";
     state.policySaveCode = null;
     syncPolicySelection(true);
-    renderPermissionsPanel($("panel-permissions"), state, handlers);
+    renderOverviewPanel($("panel-overview"), state, handlers);
   },
 
   onOpenProjectPermissions(projectId) {
     state.selectedProjectId = projectId;
+    state.overviewEditingProjectId = projectId;
     state.moreSettingsOpen = false;
     state.riskConfirm = null;
     state.policySaveState = "idle";
     state.policySaveMessage = "";
     state.policySaveCode = null;
     syncPolicySelection(true);
-    setActiveTab("permissions");
-    renderPermissionsPanel($("panel-permissions"), state, handlers);
+    if (state.activeTab !== "overview") {
+      setActiveTab("overview");
+      state.overviewEditingProjectId = projectId;
+    }
+    renderOverviewPanel($("panel-overview"), state, handlers);
+  },
+
+  onCloseProjectPermissions() {
+    state.overviewEditingProjectId = null;
+    state.moreSettingsOpen = false;
+    state.riskConfirm = null;
+    state.policySaveState = "idle";
+    state.policySaveMessage = "";
+    state.policySaveCode = null;
+    renderOverviewPanel($("panel-overview"), state, handlers);
+  },
+
+  onToggleSkipWebConsent() {
+    state.skipWebConsent = !state.skipWebConsent;
+    writeExtStorage("gemini_bridge_skip_web_consent", state.skipWebConsent);
+    renderOverviewPanel($("panel-overview"), state, handlers);
+    showToast(state.skipWebConsent ? "已开启自动跳过网页权限确认卡" : "已关闭自动跳过网页权限确认卡");
+  },
+
+  onActivatePageConnector() {
+    dispatchPageAction("activate_connector", {
+      connectionId: state.selectedConnectionId || state.dashboard?.connections?.[0]?.id || "",
+      fillTicket: Boolean(state.dashboard?.capabilities?.sessionTickets),
+    });
+  },
+
+  onFillPageTicket() {
+    dispatchPageAction("fill_ticket", {
+      connectionId: state.selectedConnectionId || state.dashboard?.connections?.[0]?.id || "",
+    });
+  },
+
+  onUpdateServiceOption(field, value) {
+    if (!state.serviceOptions || !(field in state.serviceOptions)) return;
+    state.serviceOptions[field] = String(value ?? "");
+  },
+
+  async onCopyMcpUrl(url) {
+    const text = String(url ?? "").trim();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast("已复制 MCP 网址，可直接粘贴到 Gemini MCP 设置");
+    } catch {
+      showToast("复制失败，请手动选中上方网址复制", "error");
+    }
+  },
+
+  async onStartLocalService() {
+    if (state.serviceActionBusy) return;
+    state.serviceActionBusy = true;
+    state.serviceActionLabel = "正在启动本机服务与隧道…";
+    renderStatusDock($("status-dock"), state, handlers);
+    renderOverviewPanel($("panel-overview"), state, handlers);
+    try {
+      const res = await startLocalService(state.serviceOptions);
+      if (res?.alreadyRunning) {
+        showToast("本机服务已在运行中");
+        await refreshAll(true);
+      } else {
+        showToast("正在后台启动隧道，请稍候几秒…");
+        await waitForServiceState("ready", 22000);
+      }
+    } catch (err) {
+      showToast(err?.message || "启动本机服务失败", "error");
+    } finally {
+      state.serviceActionBusy = false;
+      state.serviceActionLabel = "";
+      renderStatusDock($("status-dock"), state, handlers);
+      renderOverviewPanel($("panel-overview"), state, handlers);
+    }
+  },
+
+  async onStopLocalService() {
+    if (state.serviceActionBusy) return;
+    state.serviceActionBusy = true;
+    state.serviceActionLabel = "正在停止本机服务…";
+    renderStatusDock($("status-dock"), state, handlers);
+    renderOverviewPanel($("panel-overview"), state, handlers);
+    try {
+      await stopLocalService();
+      showToast("已停止本机服务");
+      await waitForServiceState("offline", 6000);
+    } catch (err) {
+      showToast(err?.message || "停止本机服务失败", "error");
+    } finally {
+      state.serviceActionBusy = false;
+      state.serviceActionLabel = "";
+      renderStatusDock($("status-dock"), state, handlers);
+      renderOverviewPanel($("panel-overview"), state, handlers);
+    }
+  },
+
+  async onRestartLocalService() {
+    if (state.serviceActionBusy) return;
+    state.serviceActionBusy = true;
+    state.serviceActionLabel = "正在重启本机服务与隧道…";
+    renderStatusDock($("status-dock"), state, handlers);
+    renderOverviewPanel($("panel-overview"), state, handlers);
+    try {
+      await restartLocalService(state.serviceOptions);
+      showToast("正在重启服务，新隧道生成后会自动显示");
+      await waitForServiceState("ready", 24000);
+    } catch (err) {
+      showToast(err?.message || "重启本机服务失败", "error");
+    } finally {
+      state.serviceActionBusy = false;
+      state.serviceActionLabel = "";
+      renderStatusDock($("status-dock"), state, handlers);
+      renderOverviewPanel($("panel-overview"), state, handlers);
+    }
   },
 
   onChangePolicyField(field, value, refocus) {
@@ -506,7 +643,7 @@ const handlers = {
     state.policySaveState = "idle";
     state.policySaveCode = null;
     updateDirtyFlag();
-    renderPermissionsPanel($("panel-permissions"), state, handlers);
+    renderOverviewPanel($("panel-overview"), state, handlers);
     if (refocus) focusCheckedRadio(field);
   },
 
@@ -516,7 +653,7 @@ const handlers = {
     state.policySaveState = "idle";
     state.policySaveCode = null;
     updateDirtyFlag();
-    renderPermissionsPanel($("panel-permissions"), state, handlers);
+    renderOverviewPanel($("panel-overview"), state, handlers);
     if (refocus) focusCheckedRadio(taskName);
   },
 
@@ -526,7 +663,7 @@ const handlers = {
     state.policySaveState = "idle";
     state.policySaveCode = null;
     updateDirtyFlag();
-    renderPermissionsPanel($("panel-permissions"), state, handlers);
+    renderOverviewPanel($("panel-overview"), state, handlers);
     if (refocus) {
       const pl = (state.dashboard?.plugins ?? []).find((x) => x.permissionKey === permissionKey);
       focusCheckedRadio(pl?.name || permissionKey);
@@ -541,22 +678,22 @@ const handlers = {
     state.policySaveState = "idle";
     state.policySaveCode = null;
     updateDirtyFlag();
-    renderPermissionsPanel($("panel-permissions"), state, handlers);
+    renderOverviewPanel($("panel-overview"), state, handlers);
   },
 
   onToggleMoreSettings() {
     state.moreSettingsOpen = !state.moreSettingsOpen;
-    renderPermissionsPanel($("panel-permissions"), state, handlers);
+    renderOverviewPanel($("panel-overview"), state, handlers);
   },
 
   onRequestAutoAll() {
     state.riskConfirm = { checked: false };
-    renderPermissionsPanel($("panel-permissions"), state, handlers);
+    renderOverviewPanel($("panel-overview"), state, handlers);
   },
 
   onCancelRiskConfirm() {
     state.riskConfirm = null;
-    renderPermissionsPanel($("panel-permissions"), state, handlers);
+    renderOverviewPanel($("panel-overview"), state, handlers);
   },
 
   onToggleRiskChecked(checked) {
@@ -591,7 +728,7 @@ const handlers = {
     updateDirtyFlag();
     if (dash.enforcement !== "active") {
       showToast("预览：已切换为完全放开");
-      renderPermissionsPanel($("panel-permissions"), state, handlers);
+      renderOverviewPanel($("panel-overview"), state, handlers);
       return;
     }
     await handlers.onSavePolicy();
@@ -621,7 +758,7 @@ const handlers = {
     };
     updateDirtyFlag();
     if (dash.enforcement !== "active") {
-      renderPermissionsPanel($("panel-permissions"), state, handlers);
+      renderOverviewPanel($("panel-overview"), state, handlers);
       return;
     }
     await handlers.onSavePolicy();
@@ -634,7 +771,7 @@ const handlers = {
     state.policySaveState = "idle";
     state.policySaveMessage = "";
     state.policySaveCode = null;
-    renderPermissionsPanel($("panel-permissions"), state, handlers);
+    renderOverviewPanel($("panel-overview"), state, handlers);
   },
 
   async onSavePolicy() {
@@ -642,7 +779,7 @@ const handlers = {
     state.policySaveState = "saving";
     state.policySaveMessage = "";
     state.policySaveCode = null;
-    renderPermissionsPanel($("panel-permissions"), state, handlers);
+    renderOverviewPanel($("panel-overview"), state, handlers);
 
     try {
       const saved = await saveProjectPolicy(
@@ -679,7 +816,7 @@ const handlers = {
       } else {
         state.policySaveMessage = `保存失败：${error?.message || "未知错误"}`;
       }
-      renderPermissionsPanel($("panel-permissions"), state, handlers);
+      renderOverviewPanel($("panel-overview"), state, handlers);
       showToast(state.policySaveMessage, "error");
     }
   },
@@ -997,9 +1134,9 @@ function renderAll() {
   const selEnd = keepNoteFocus ? activeEl.selectionEnd : null;
 
   updateHeaderAndBanners();
+  renderStatusDock($("status-dock"), state, handlers);
   renderDesktopBar();
   renderApprovalsPanel($("panel-approvals"), state, handlers);
-  renderPermissionsPanel($("panel-permissions"), state, handlers);
   renderOverviewPanel($("panel-overview"), state, handlers);
   renderActivityPanel($("panel-activity"), state, handlers);
 
@@ -1124,7 +1261,7 @@ async function setupPreviewBar() {
       state.approvalFilter = "pending";
       setActiveTab("approvals");
     } else if (select.value === "not_installed" || select.value === "conflict") {
-      setActiveTab("permissions");
+      setActiveTab("overview");
     } else if (select.value === "empty" || select.value === "offline" || select.value === "host_missing") {
       setActiveTab("overview");
     }
@@ -1264,7 +1401,7 @@ function setupControls() {
       if (state.desktopServiceBusy) return;
       if (
         typeof globalThis.confirm === "function" &&
-        !globalThis.confirm("重置私密密钥后旧 MCP 网址会立即失效，且新连接需要在「权限」页重新配置目录授权。确定继续吗？")
+        !globalThis.confirm("重置私密密钥后旧 MCP 网址会立即失效，且新连接需要在「总览」页重新配置目录授权。确定继续吗？")
       ) {
         return;
       }
@@ -1342,7 +1479,11 @@ function setupControls() {
         if (res?.ok) {
           showToast("已添加本机目录：" + (res.projectId || res.path));
           await refreshAll(true);
-          setActiveTab("permissions");
+          if (res.projectId) {
+            handlers.onOpenProjectPermissions(res.projectId);
+          } else {
+            setActiveTab("overview");
+          }
         } else {
           showToast(res?.error || "添加目录失败", "error");
         }
@@ -1416,7 +1557,109 @@ function setupControls() {
   });
 }
 
+const EXT_STORAGE = globalThis.browser?.storage?.local ?? globalThis.chrome?.storage?.local ?? null;
+
+function readExtStorage(key, fallback) {
+  if (!EXT_STORAGE) return Promise.resolve(fallback);
+  if (globalThis.browser?.storage?.local?.get) {
+    return EXT_STORAGE.get(key)
+      .then((res) => (res && Object.prototype.hasOwnProperty.call(res, key) ? res[key] : fallback))
+      .catch(() => fallback);
+  }
+  return new Promise((resolve) => {
+    try {
+      EXT_STORAGE.get([key], (res) => {
+        if (globalThis.chrome?.runtime?.lastError) return resolve(fallback);
+        resolve(res && Object.prototype.hasOwnProperty.call(res, key) ? res[key] : fallback);
+      });
+    } catch {
+      resolve(fallback);
+    }
+  });
+}
+
+function writeExtStorage(key, value) {
+  if (!EXT_STORAGE) return;
+  try {
+    EXT_STORAGE.set({ [key]: value });
+  } catch {}
+}
+
+let pendingPageActionId = "";
+let pendingPageActionTimer = null;
+
+function dispatchPageAction(type, extra = {}) {
+  if (!EXT_STORAGE) {
+    showToast("当前环境不支持操作 Gemini 网页", "error");
+    return;
+  }
+  const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  pendingPageActionId = id;
+  state.pageActionBusy = true;
+  renderStatusDock($("status-dock"), state, handlers);
+  renderOverviewPanel($("panel-overview"), state, handlers);
+  clearTimeout(pendingPageActionTimer);
+  pendingPageActionTimer = setTimeout(() => {
+    if (pendingPageActionId !== id) return;
+    pendingPageActionId = "";
+    state.pageActionBusy = false;
+    renderStatusDock($("status-dock"), state, handlers);
+    renderOverviewPanel($("panel-overview"), state, handlers);
+    showToast("未检测到当前打开的 Gemini 网页，请先切换到 Gemini 标签页并刷新一次", "error");
+  }, 4500);
+  writeExtStorage("gemini_bridge_page_action_v1", { id, type, ts: Date.now(), ...extra });
+}
+
+function initExtensionPrefs() {
+  readExtStorage("gemini_bridge_skip_web_consent", true).then((skipVal) => {
+    state.skipWebConsent = Boolean(skipVal);
+    renderOverviewPanel($("panel-overview"), state, handlers);
+  });
+  const onChanged = globalThis.browser?.storage?.onChanged ?? globalThis.chrome?.storage?.onChanged;
+  if (onChanged?.addListener) {
+    onChanged.addListener((changes, areaName) => {
+      if (areaName !== "local") return;
+      if (Object.prototype.hasOwnProperty.call(changes, "gemini_bridge_skip_web_consent")) {
+        state.skipWebConsent = Boolean(changes.gemini_bridge_skip_web_consent?.newValue);
+        renderOverviewPanel($("panel-overview"), state, handlers);
+      }
+      if (Object.prototype.hasOwnProperty.call(changes, "gemini_bridge_page_action_result_v1")) {
+        const res = changes.gemini_bridge_page_action_result_v1?.newValue;
+        if (res && res.id && res.id === pendingPageActionId) {
+          clearTimeout(pendingPageActionTimer);
+          pendingPageActionId = "";
+          state.pageActionBusy = false;
+          renderStatusDock($("status-dock"), state, handlers);
+          renderOverviewPanel($("panel-overview"), state, handlers);
+          showToast(res.message || (res.ok ? "已完成" : "操作失败"), res.ok ? "info" : "error");
+        }
+      }
+    });
+  }
+}
+
+async function waitForServiceState(targetState, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 1000));
+    await refreshAll(true, true);
+    const cur = state.dashboard?.service?.state;
+    if (cur === targetState) {
+      if (targetState === "ready") {
+        showToast("本机服务已就绪，可复制上方 MCP 网址");
+      }
+      return true;
+    }
+  }
+  await refreshAll(true, true);
+  if (targetState === "ready" && state.dashboard?.service?.state !== "ready") {
+    showToast("启动超时，请展开下方启动日志排查原因", "error");
+  }
+  return false;
+}
+
 setupControls();
+initExtensionPrefs();
 setupPreviewBar().then(() => {
   startCountdownTicker();
   startLiveSync();

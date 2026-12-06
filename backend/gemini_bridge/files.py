@@ -18,7 +18,7 @@ from urllib.parse import quote
 
 from mcp.server.fastmcp import Image
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, Field
 from starlette.responses import JSONResponse, PlainTextResponse, StreamingResponse
 
 
@@ -33,6 +33,14 @@ MAX_READ_BYTES = 1024 * 1024
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024
 _LIBC = None if os.name == "nt" else ctypes.CDLL(None, use_errno=True)
+
+
+class WriteFileItem(BaseModel, extra="forbid"):
+    path: str
+    content: str
+    encoding: Literal["utf8", "base64"] = "utf8"
+    overwrite: bool = False
+    create_parents: bool = False
 
 
 def rename_without_overwriting(source, target):
@@ -142,9 +150,10 @@ def build_path_guard(root: Path, bridge_dir: Path):
         if not source.is_absolute():
             source = (home if root is None or root == Path("/") else root) / source
         if os.name == "nt":
-            import win32file
-            if win32file.GetDriveType(source.anchor) == 4:
-                raise PermissionError("Network drives are outside the local project boundary.")
+            if os.environ.get("GEMINI_BRIDGE_BLOCK_NETWORK_DRIVES", "").strip().lower() in ("1", "true", "yes"):
+                import win32file
+                if win32file.GetDriveType(source.anchor) == 4:
+                    raise PermissionError("Network drives are outside the local project boundary.")
             check_reparse(source)
         p = source.resolve()
         if os.name == "nt":
@@ -332,6 +341,42 @@ def add_file_tools(
         data = content.encode("utf-8") if encoding == "utf8" else base64.b64decode(content, validate=True)
         written = write_bytes_atomic(p, data, overwrite=overwrite, create_parents=create_parents)
         return f"Wrote {written} bytes to {p}"
+
+    @mcp.tool(annotations=mutating)
+    def write_files(
+        files: Annotated[list[WriteFileItem], Field(min_length=1, max_length=16)],
+        project: str | None = None,
+        worktree: str | None = None,
+    ) -> dict:
+        """Batch-create or replace 1–16 local files in a single approval and round trip (批量在本机创建或覆写多个本地文件，合并一次审批). Each item supports path, content, encoding, overwrite, create_parents."""
+        results = []
+        written_count = 0
+        for item in files:
+            try:
+                p = resolve_path(item.path, project, worktree)
+                data = (
+                    item.content.encode("utf-8")
+                    if item.encoding == "utf8"
+                    else base64.b64decode(item.content, validate=True)
+                )
+                written = write_bytes_atomic(
+                    p, data, overwrite=item.overwrite, create_parents=item.create_parents
+                )
+                written_count += 1
+                results.append({
+                    "requested_path": item.path,
+                    "ok": True,
+                    "path": str(p),
+                    "bytes": written,
+                    "sha256": hashlib.sha256(data).hexdigest(),
+                })
+            except (OSError, ValueError, PermissionError) as exc:
+                results.append({
+                    "requested_path": item.path,
+                    "ok": False,
+                    "error": str(exc),
+                })
+        return {"written": written_count, "total": len(files), "results": results}
 
     if upload_issuer and create_upload_ticket:
         @mcp.tool(annotations=mutating)

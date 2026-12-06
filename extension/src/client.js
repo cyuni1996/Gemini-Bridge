@@ -111,6 +111,21 @@ export async function setSessionMode(cid, path, mode) {
   return realApi.setSessionMode(cid, path, mode);
 }
 
+export async function startLocalService(options = {}) {
+  if (!IS_LIVE) return { started: true };
+  return realApi.startLocalService(options);
+}
+
+export async function stopLocalService() {
+  if (!IS_LIVE) return { stopped: true };
+  return realApi.stopLocalService();
+}
+
+export async function restartLocalService(options = {}) {
+  if (!IS_LIVE) return { started: true };
+  return realApi.restartLocalService(options);
+}
+
 export async function listActivity(cursor = null) {
   if (!IS_LIVE) return (await ensureMock()).listActivity(cursor);
   const res = await realApi.listActivity(cursor);

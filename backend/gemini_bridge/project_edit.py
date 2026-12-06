@@ -79,7 +79,8 @@ def make_edit(original, edits):
             end = offsets[edit.start_line] if edit.start_line < len(offsets) else len(original)
         match = pattern.search(original, beg)
         if not match or (edit.start_line is not None and match.start() >= end):
-            raise ValueError(f"Edit {i}: old_text does not match; read_lines again.")
+            hint = _mismatch_hint(original, needle)
+            raise ValueError(f"Edit {i}: old_text does not match; read_lines again.{hint}")
         second = pattern.search(original, match.start() + 1)
         if second and (edit.start_line is None or second.start() < end):
             raise ValueError(f"Edit {i}: old_text is ambiguous; include context or a start_line.")
@@ -97,6 +98,22 @@ def make_edit(original, edits):
         parts.extend([original[last:a], value])
         last = b
     return "".join([*parts, original[last:]])
+
+
+def _mismatch_hint(original: str, needle: str) -> str:
+    first_line = next((ln.strip() for ln in needle.splitlines() if ln.strip()), "")
+    if not first_line:
+        return ""
+    doc_lines = original.splitlines()
+    for idx, ln in enumerate(doc_lines, 1):
+        if first_line in ln:
+            return f" Closest anchor at line {idx}: {ln.strip()[:120]!r}."
+    stripped = [ln.strip() for ln in doc_lines]
+    close = difflib.get_close_matches(first_line, stripped, n=1, cutoff=0.6)
+    if close:
+        idx = stripped.index(close[0]) + 1
+        return f" Similar line {idx}: {doc_lines[idx - 1].strip()[:120]!r}."
+    return ""
 
 
 def unified(before, after, name):

@@ -114,17 +114,16 @@
 
     <div id="global-banner" class="banner" hidden role="alert"></div>
 
+    <section id="status-dock" class="status-dock" aria-label="本机连接状态栏" data-state="loading"></section>
+
     <div class="tabbar-wrap">
       <nav class="tabbar" role="tablist" aria-label="控制台分区">
-        <button id="tab-approvals" class="tab-btn" type="button" role="tab" aria-selected="true" aria-controls="panel-approvals" data-tab="approvals">
+        <button id="tab-overview" class="tab-btn" type="button" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview">
+          <span>总览</span>
+        </button>
+        <button id="tab-approvals" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-approvals" data-tab="approvals" tabindex="-1">
           <span>审批</span>
           <span id="badge-approvals" class="tab-badge" hidden>0</span>
-        </button>
-        <button id="tab-permissions" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-permissions" data-tab="permissions" tabindex="-1">
-          <span>权限</span>
-        </button>
-        <button id="tab-overview" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-overview" data-tab="overview" tabindex="-1">
-          <span>总览</span>
         </button>
         <button id="tab-activity" class="tab-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-activity" data-tab="activity" tabindex="-1">
           <span>活动</span>
@@ -139,9 +138,8 @@
     </button>
 
     <main class="content" id="main-content">
-      <section id="panel-approvals" class="tab-panel" role="tabpanel" aria-labelledby="tab-approvals"></section>
-      <section id="panel-permissions" class="tab-panel" role="tabpanel" aria-labelledby="tab-permissions" hidden></section>
-      <section id="panel-overview" class="tab-panel" role="tabpanel" aria-labelledby="tab-overview" hidden></section>
+      <section id="panel-overview" class="tab-panel" role="tabpanel" aria-labelledby="tab-overview"></section>
+      <section id="panel-approvals" class="tab-panel" role="tabpanel" aria-labelledby="tab-approvals" hidden></section>
       <section id="panel-activity" class="tab-panel" role="tabpanel" aria-labelledby="tab-activity" hidden></section>
     </main>
 

@@ -19,7 +19,7 @@ import {
 const ext = globalThis.browser ?? globalThis.chrome;
 const CHANNEL = "gemini-bridge-v1";
 const ALLOWED_ORIGIN = "https://gemini.google.com";
-const REPO_SLUG = "Sword-New-New/Gemini-Bridge";
+const REPO_SLUG = "cyuni1996/Gemini-Bridge";
 const REPO_URL = `https://github.com/${REPO_SLUG}`;
 const RELEASES_URL = `${REPO_URL}/releases/latest`;
 const LATEST_RELEASE_API = `https://api.github.com/repos/${REPO_SLUG}/releases/latest`;
@@ -107,6 +107,7 @@ async function checkRepoUpdate({ force = false } = {}) {
     !force &&
     cached &&
     typeof cached === "object" &&
+    cached.repoUrl === REPO_URL &&
     cached.currentVersion === currentVersion &&
     Number.isFinite(cached.checkedAt) &&
     now - cached.checkedAt < UPDATE_CACHE_TTL_MS
@@ -119,6 +120,24 @@ async function checkRepoUpdate({ force = false } = {}) {
       headers: { Accept: "application/vnd.github+json" },
       cache: "no-store",
     });
+    if (resp.status === 404) {
+      const payload = {
+        ok: true,
+        currentVersion,
+        latestVersion: currentVersion,
+        latestTag: `v${currentVersion}`,
+        hasUpdate: false,
+        repoUrl: REPO_URL,
+        releaseUrl: RELEASES_URL,
+        releaseName: "",
+        summary: "",
+        publishedAt: "",
+        checkedAt: now,
+        cached: false,
+      };
+      await writeLocalCache(UPDATE_CACHE_KEY, payload);
+      return payload;
+    }
     if (!resp.ok) {
       throw new Error(resp.status === 403 ? "GitHub API 访问受限，请稍后再试" : `HTTP ${resp.status}`);
     }
@@ -164,20 +183,21 @@ async function checkRepoUpdate({ force = false } = {}) {
     await writeLocalCache(UPDATE_CACHE_KEY, payload);
     return payload;
   } catch (err) {
+    const validCached = cached?.repoUrl === REPO_URL ? cached : null;
     return {
       ok: false,
       currentVersion,
-      latestVersion: cached?.latestVersion ?? "",
-      latestTag: cached?.latestTag ?? "",
+      latestVersion: validCached?.latestVersion ?? "",
+      latestTag: validCached?.latestTag ?? "",
       hasUpdate: Boolean(
-        cached?.latestVersion && compareSemver(cached.latestVersion, currentVersion) > 0
+        validCached?.latestVersion && compareSemver(validCached.latestVersion, currentVersion) > 0
       ),
       repoUrl: REPO_URL,
-      releaseUrl: cached?.releaseUrl || RELEASES_URL,
-      releaseName: cached?.releaseName ?? "",
-      summary: cached?.summary ?? "",
-      publishedAt: cached?.publishedAt ?? "",
-      checkedAt: cached?.checkedAt ?? 0,
+      releaseUrl: validCached?.releaseUrl || RELEASES_URL,
+      releaseName: validCached?.releaseName ?? "",
+      summary: validCached?.summary ?? "",
+      publishedAt: validCached?.publishedAt ?? "",
+      checkedAt: validCached?.checkedAt ?? 0,
       error: err?.message || "无法连接 GitHub 检查更新",
       cached: false,
     };

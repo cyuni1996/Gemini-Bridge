@@ -4705,6 +4705,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
 
     // 是否自动跳过网页自带确认小卡
     skipWebConsent: false,
+    skipWebConsentExplicitlyDisabled: false,
     // Gemini 网页 @ 菜单挂载的目标 MCP 连接名称（空字符串表示回退至 transport.defaultConnectorName）
     connectorName: "",
     connectorNameDraft: "",
@@ -4954,7 +4955,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
   bottomRoot.addEventListener("mouseenter", onIslandMouseEnter);
   bottomRoot.addEventListener("mouseleave", onIslandMouseLeave);
 
-  const DEFAULT_REPO_URL = "https://github.com/Sword-New-New/Gemini-Bridge";
+  const DEFAULT_REPO_URL = "https://github.com/cyuni1996/Gemini-Bridge";
   const DEFAULT_RELEASES_URL = `${DEFAULT_REPO_URL}/releases/latest`;
   const DISMISSED_UPDATE_KEY = "gemini_bridge_dismissed_update_v1";
 
@@ -6624,6 +6625,15 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         state.policySaveMessage = "";
         state.policySaveCode = null;
       }
+      // 本机后端已处于「自动放行（完全放开）」时，若用户未在本会话手动关闭，自动同步开启网页确认卡跳过
+      if (
+        dash.enforcement === "active" &&
+        !state.skipWebConsent &&
+        !state.skipWebConsentExplicitlyDisabled &&
+        describePolicySummary(serverPolicy, project, installedPlugins).mode === "auto"
+      ) {
+        setSkipWebConsent(true);
+      }
     }
   }
 
@@ -6798,12 +6808,14 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     state.policyDraft = nextPolicy;
     state.policyDirty = JSON.stringify(nextPolicy) !== state.policyBaseline;
     if (dash.enforcement !== "active") {
+      state.skipWebConsentExplicitlyDisabled = true;
       setSkipWebConsent(false);
       renderAll();
       return;
     }
     const ok = await savePolicyObject(nextPolicy, "已切回「审批」模式");
     if (ok) {
+      state.skipWebConsentExplicitlyDisabled = true;
       setSkipWebConsent(false);
       renderAll();
     }
@@ -6815,6 +6827,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
     state.riskConfirm = null;
 
     if (req.kind === "skip_web") {
+      state.skipWebConsentExplicitlyDisabled = false;
       setSkipWebConsent(true);
       renderAll();
       return;
@@ -6838,6 +6851,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
       const ok = await savePolicyObject(nextPolicy);
       if (ok) {
         // 完全放开保存成功后同步开启自动跳过网页自带小卡片
+        state.skipWebConsentExplicitlyDisabled = false;
         setSkipWebConsent(true);
         renderAll();
       }
@@ -7850,6 +7864,7 @@ export function mountGeminiBridgeOverlay({ transport, theme = "dark", shadowMode
         });
         skipToggle.addEventListener("click", () => {
           if (state.skipWebConsent) {
+            state.skipWebConsentExplicitlyDisabled = true;
             setSkipWebConsent(false);
             renderAll();
           } else {

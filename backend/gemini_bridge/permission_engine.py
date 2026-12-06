@@ -503,7 +503,7 @@ class Permissions:
 
         context = active_call.set((cid, scope, revision))
         plugin_tool = self.plugins.tools.get(name)
-        publishes = name in {"apply_patch", "write_file"} or (
+        publishes = name in {"apply_patch", "write_file", "write_files"} or (
             plugin_tool and plugin_tool.protects_publish
         )
         publish_token = before_publish.set(validate_publish if publishes else None)

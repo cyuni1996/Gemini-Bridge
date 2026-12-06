@@ -162,6 +162,28 @@ export const chatTicket = (cid, path, draftToken, lookupOnly = false) =>
 export const setSessionMode = (cid, path, mode) =>
   request("session.mode", { cid, path, mode });
 
+export const startLocalService = (options = {}) => {
+  const payload = {};
+  for (const k of ["mode", "authMode", "origin", "tunnelToken", "port"]) {
+    if (options && options[k] !== undefined && options[k] !== null && options[k] !== "") {
+      payload[k] = options[k];
+    }
+  }
+  return request("service.start", payload);
+};
+
+export const stopLocalService = () => request("service.stop");
+
+export const restartLocalService = (options = {}) => {
+  const payload = {};
+  for (const k of ["mode", "authMode", "origin", "tunnelToken", "port"]) {
+    if (options && options[k] !== undefined && options[k] !== null && options[k] !== "") {
+      payload[k] = options[k];
+    }
+  }
+  return request("service.restart", payload);
+};
+
 // 以下为独立桌面伴侣专属桥接调用（浏览器扩展环境不使用）
 export async function getDesktopInfo() {
   const api = await waitForDesktopApi();
